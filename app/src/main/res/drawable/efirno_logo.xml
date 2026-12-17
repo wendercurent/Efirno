@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="115dp" android:height="23.552dp" android:viewportWidth="1250" android:viewportHeight="256">
+    <group android:translateX="-8" android:translateY="2" android:scaleX="0.966" android:scaleY="0.966">
+        <path android:fillColor="@color/efirno_mint" android:pathData="@string/efirno_owl_path"/>
+    </group>
+    <path android:fillColor="@color/efirno_white" android:pathData="@string/efirno_letters_path"/>
+</vector>

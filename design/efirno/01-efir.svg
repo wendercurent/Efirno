@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Эфирно — Точка эфира</title>
+  <path fill="#000000" d="M46.008 42.203A112 112 0 1 1 46.008 213.797A24 24 0 0 1 76.862 177.027A64 64 0 0 0 178.457 149H114A21 21 0 0 1 114 107H178.457A64 64 0 0 0 76.862 78.973A24 24 0 0 1 46.008 42.203Z"/>
+  <circle fill="#000000" cx="46" cy="128" r="28"/>
+</svg>

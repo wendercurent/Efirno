@@ -1,0 +1,54 @@
+name: Efirno APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: Rebuild the bundled channel catalogue
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-36" "build-tools;36.1.0"
+      - name: Refresh catalogue
+        if: inputs.refresh
+        run: |
+          python3 tools/fetch.py
+          VOLNA_GENERATE=1 bash gradlew :app:testDebugUnitTest --tests tv.volna.live.SnapshotTest.generate --rerun-tasks
+      - name: Test and build APKs
+        run: bash gradlew testDebugUnitTest assembleDebug assembleRelease
+      - name: Check packaged assets
+        shell: bash
+        run: |
+          for apk in app/build/outputs/apk/{debug/app-debug,release/app-release-unsigned}.apk; do
+            unzip -p "$apk" assets/catalog.bin | gzip -t
+            if unzip -Z1 "$apk" | grep -Ex 'assets/local-guide\.bin|.*\.(p12|pass|keystore|jks)'; then
+              echo "Unexpected private file in $apk" >&2
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Efirno-Android
+          if-no-files-found: error
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/reports/tests/testDebugUnitTest/

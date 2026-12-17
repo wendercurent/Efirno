@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1005" height="256" viewBox="0 0 1005 256" role="img" aria-labelledby="name">
+  <title id="name">Эфирно</title>
+  <g id="symbol"><g transform="translate(-6 21.5) scale(0.777)"><path fill="#000000" d="M46.008 42.203A112 112 0 1 1 46.008 213.797A24 24 0 0 1 76.862 177.027A64 64 0 0 0 178.457 149H114A21 21 0 0 1 114 107H178.457A64 64 0 0 0 76.862 78.973A24 24 0 0 1 46.008 42.203Z"/>
+  <circle fill="#000000" cx="46" cy="128" r="28"/></g></g>
+  <g id="wordmark"><g transform="translate(190 0) scale(1)"><g transform="translate(0 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M78 26H116V72C165 72 194 99 194 140S165 208 116 208V250H78V208C29 208 0 181 0 140S29 72 78 72ZM78 105C53 105 39 118 39 140S53 175 78 175ZM116 105V175C141 175 155 162 155 140S141 105 116 105Z"/></g>
+    <g transform="translate(212 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 75H38V150L92 75H128V205H90V130L36 205H0Z"/></g>
+    <g transform="translate(363 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 75H37V90C46 78 59 72 77 72C113 72 139 101 139 140S113 208 77 208C60 208 47 202 39 192V250H0ZM37 140C37 160 50 174 68 174S100 160 100 140S86 106 68 106S37 120 37 140Z"/></g>
+    <g transform="translate(520 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 75H39V122H88V75H127V205H88V155H39V205H0Z"/></g>
+    <g transform="translate(664 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 140C0 101 30 72 71 72S142 101 142 140S112 208 71 208S0 179 0 140ZM39 140C39 160 53 174 71 174S103 160 103 140S89 106 71 106S39 120 39 140Z"/></g></g></g>
+</svg>

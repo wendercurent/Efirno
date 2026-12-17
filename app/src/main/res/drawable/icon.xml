@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp" android:height="64dp" android:viewportWidth="320" android:viewportHeight="320">
+    <path android:fillColor="@color/efirno_background"
+        android:pathData="M80 0H240Q320 0 320 80V240Q320 320 240 320H80Q0 320 0 240V80Q0 0 80 0Z"/>
+    <group android:translateX="32" android:translateY="32">
+        <path android:fillColor="@color/efirno_mint" android:pathData="@string/efirno_owl_path"/>
+    </group>
+</vector>

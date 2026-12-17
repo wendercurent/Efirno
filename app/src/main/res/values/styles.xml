@@ -1,0 +1,16 @@
+<resources>
+    <style name="Volna" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#57E5C4</item>
+        <item name="android:windowBackground">#0B1019</item>
+        <item name="android:navigationBarColor">#0B1019</item>
+        <item name="android:statusBarColor">#0B1019</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:alertDialogTheme">@style/VolnaDialog</item>
+    </style>
+    <style name="VolnaDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#57E5C4</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+    </style>
+</resources>

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1250" height="256" viewBox="0 0 1250 256" role="img" aria-labelledby="name">
+  <title id="name">Эфирно</title>
+  <g id="symbol"><g transform="translate(-8 2) scale(0.966)"><path fill="#000000" fill-rule="evenodd" d="M16 123Q16 66 73 66H89L64 41A15 15 0 0 1 85.213 19.787L128 62.574L170.787 19.787A15 15 0 0 1 192 41L167 66H183Q240 66 240 123V140C240 197 196 235 128 235S16 197 16 140ZM128 117.67A44 44 0 1 0 106 176.15L128 198.15L150 176.15A44 44 0 1 0 128 117.67Z"/>
+  <circle cx="94" cy="133" r="20" fill="#000000"/>
+  <circle cx="174" cy="133" r="20" fill="#000000"/></g></g>
+  <g id="wordmark"><g transform="translate(260 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 66C16 46 41 34 71 34C122 34 160 71 160 121S122 208 71 208C40 208 16 197 0 176L27 151C38 164 51 171 70 171C93 171 109 158 115 137H47V104H115C109 83 92 71 70 71C52 71 38 78 27 91Z"/></g><g transform="translate(434 0) scale(1)"><g transform="translate(0 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M78 26H116V72C165 72 194 99 194 140S165 208 116 208V250H78V208C29 208 0 181 0 140S29 72 78 72ZM78 105C53 105 39 118 39 140S53 175 78 175ZM116 105V175C141 175 155 162 155 140S141 105 116 105Z"/></g>
+    <g transform="translate(212 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 75H38V150L92 75H128V205H90V130L36 205H0Z"/></g>
+    <g transform="translate(363 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 75H37V90C46 78 59 72 77 72C113 72 139 101 139 140S113 208 77 208C60 208 47 202 39 192V250H0ZM37 140C37 160 50 174 68 174S100 160 100 140S86 106 68 106S37 120 37 140Z"/></g>
+    <g transform="translate(520 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 75H39V122H88V75H127V205H88V155H39V205H0Z"/></g>
+    <g transform="translate(664 0) scale(1)"><path fill="#000000" fill-rule="evenodd" d="M0 140C0 101 30 72 71 72S142 101 142 140S112 208 71 208S0 179 0 140ZM39 140C39 160 53 174 71 174S103 160 103 140S89 106 71 106S39 120 39 140Z"/></g></g></g>
+</svg>

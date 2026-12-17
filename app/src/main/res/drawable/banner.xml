@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp" android:viewportWidth="1600" android:viewportHeight="900">
+    <path android:fillColor="@color/efirno_background" android:pathData="M0 0H1600V900H0Z"/>
+    <group android:translateX="175" android:translateY="322">
+        <group android:translateX="-8" android:translateY="2" android:scaleX="0.966" android:scaleY="0.966">
+            <path android:fillColor="@color/efirno_mint" android:pathData="@string/efirno_owl_path"/>
+        </group>
+        <path android:fillColor="@color/efirno_white" android:pathData="@string/efirno_letters_path"/>
+    </group>
+</vector>
