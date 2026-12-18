@@ -37,6 +37,27 @@ https://github.com/iptv-org/api
 Free-TV
 https://github.com/Free-TV/IPTV
 
+Kodinerds IPTV · regional and public TV links
+https://github.com/jnk22/kodinerds-iptv
+
+World map · Natural Earth, 1:110m, public domain
+https://www.naturalearthdata.com/
+
+Vosk Android (Apache License 2.0) · Alpha Cephei
+https://github.com/alphacep/vosk-api
+Optional language models and their individual licenses
+https://alphacephei.com/vosk/models
+Optional mirrors for identical SHA-256 verified archives
+https://github.com/BartekReterski/VoskModels/releases
+https://huggingface.co/localstack/vosk-models
+https://huggingface.co/rhasspy/vosk-models
+Java Native Access (Apache License 2.0 option)
+https://github.com/java-native-access/jna
+
+Machine translation · Google Translate via ML Kit
+https://developers.google.com/ml-kit/language/translation
+Translations may contain errors.
+
 Nexonic IPTV
 https://github.com/nexonic-technologies/nexonic-iptv
 
@@ -62,9 +83,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+FreeCastHub Public IPTV
+https://github.com/freecasthub/public-iptv
+The Unlicense • https://unlicense.org/
+
 Программа передач
 -----------------
 EPG.today — https://epg.today/free?lang=ru
+EPGX — https://epg.iptvx.one/
+EPGShare — https://epgshare01.online/epgshare01/
+Wanwei EPG — https://epg.wwwsta.com/en/docs/
 Open-EPG — https://www.open-epg.com/app/guides.php
 
 Эмблемы каналов в стартовом наборе

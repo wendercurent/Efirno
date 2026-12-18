@@ -1,4 +1,8 @@
 # Sign a local release with a per-project key. Keep .tools/signing private and backed up.
+param(
+    [ValidateSet('Efirno.apk','Efirno-arm64.apk','Efirno-armv7.apk')]
+    [string]$OutputName = 'Efirno.apk'
+)
 $ErrorActionPreference = 'Stop'
 if (!$env:ANDROID_HOME -or !$env:JAVA_HOME) { throw 'Set ANDROID_HOME and JAVA_HOME first.' }
 $root = Split-Path -Parent $PSScriptRoot
@@ -20,7 +24,7 @@ if (!(Test-Path -LiteralPath $key)) {
     if ($LASTEXITCODE) { throw 'Could not generate key' }
 }
 $signer = Join-Path $env:ANDROID_HOME 'build-tools\36.1.0\apksigner.bat'
-$apk = Join-Path $root 'Efirno.apk'
+$apk = Join-Path $root $OutputName
 & $signer sign --ks $key --ks-pass "file:$secret" --ks-key-alias volna --out $apk $unsigned
 if ($LASTEXITCODE) { throw 'Signing failed' }
 & $signer verify --verbose --print-certs $apk

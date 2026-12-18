@@ -12,7 +12,7 @@ import javax.crypto.spec.PBEKeySpec
 internal const val APP_USER_AGENT = "Efirno/${BuildConfig.VERSION_NAME} Android"
 
 class Repository(private val context: Context) {
-    private val saved = File(context.filesDir, "catalog-v3.gz")
+    private val saved = File(context.filesDir, "catalog-v5.gz")
     private val prefs = context.getSharedPreferences("catalog", 0)
 
     fun load(): List<Channel> {
@@ -70,10 +70,15 @@ class Repository(private val context: Context) {
             try {
                 download("https://cdn.jsdelivr.net/gh/Free-TV/IPTV@master/playlist.m3u8", extra)
             } catch (_: Exception) { extra.delete() }
-            val nexonic = File(tmp, "nexonic.m3u")
-            try {
-                download("https://nexonic-technologies.github.io/nexonic-iptv/playlists/all.m3u", nexonic)
-            } catch (_: Exception) { nexonic.delete() }
+            for ((file, url) in listOf(
+                "kodi.m3u" to "https://raw.githubusercontent.com/jnk22/kodinerds-iptv/master/iptv/kodi/kodi_tv.m3u",
+                "nexonic.m3u" to "https://nexonic-technologies.github.io/nexonic-iptv/playlists/all.m3u",
+                "index.m3u" to "https://iptv-org.github.io/iptv/index.m3u",
+                "public.m3u" to "https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u"
+            )) {
+                val dest = File(tmp,file)
+                try { download(url,dest) } catch (_: Exception) { dest.delete() }
+            }
             val subdivisions = mutableMapOf<String, String>()
             val cities = mutableMapOf<String, String>()
             context.assets.open("geo.tsv").bufferedReader().useLines { lines ->

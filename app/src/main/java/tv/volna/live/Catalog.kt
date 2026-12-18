@@ -13,7 +13,7 @@ data class Source(
     val intermittent: Boolean = false,
     val freeTv: Boolean = false,
 ) {
-    val quality get() = if (height > 0) height.toString() + "p" else "Авто"
+    val quality get() = if (height > 0) height.toString() + "p" else tr("Авто", "Auto")
 }
 
 data class Channel(

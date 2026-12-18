@@ -73,16 +73,16 @@ internal class FiltersPanel(
     }
     private fun top(label: String, back: (() -> Unit)? = null) = with(a) {
         line().apply {
-            if (back != null) place(icon(R.drawable.ic_back, "Назад", 0) { dialog.dismiss(); back() }, dp(44),dp(44))
+            if (back != null) place(icon(R.drawable.ic_back, tr("Назад", "Back"), 0) { dialog.dismiss(); back() }, dp(44),dp(44))
             place(text(label, 21, bright, true), 0, WRAP, 1f)
-            place(icon(R.drawable.ic_close,"Закрыть",0) { dialog.dismiss() },dp(46),dp(46))
+            place(icon(R.drawable.ic_close,tr("Закрыть", "Close"),0) { dialog.dismiss() },dp(46),dp(46))
         }
     }
 
     private fun finish(result: Filters) { dialog.dismiss(); apply(result) }
     fun location(): Unit = with(a) {
         val box = line(true).apply { padding(16, 10) }
-        box.place(top("Мой регион"), MATCH)
+        box.place(top(tr("Мой регион", "My region")), MATCH)
         val options = line(true)
         fun row(label: String, value: String, iconId: Int, click: () -> Unit) {
             options.place(line().apply {
@@ -97,26 +97,26 @@ internal class FiltersPanel(
         }
         val set = scope()
         val zones = set.asSequence().filter { f.region.isEmpty() || f.region in it.regions }.flatMap { it.zones.asSequence() }.toSet()
-        row("Страна", Labels.country(f.country).ifBlank { "Все страны" }, R.drawable.ic_globe) { select(0) }
+        row(tr("Страна", "Country"), Labels.country(f.country).ifBlank { tr("Все страны", "All countries") }, R.drawable.ic_globe) { select(0) }
         if (f.country.isNotEmpty() && set.any { it.regions.isNotEmpty() })
-            row("Регион", f.region.ifEmpty { "Все регионы" }, R.drawable.ic_pin) { select(1) }
+            row(tr("Регион", "Region"), Labels.area(f.region).ifEmpty { tr("Все регионы", "All regions") }, R.drawable.ic_pin) { select(1) }
         if (zones.isNotEmpty() && f.country.isNotBlank())
-            row("Время эфира", if (f.zone.isEmpty()) "Все пояса" else Labels.zone(f.zone, f.country), R.drawable.ic_guide) { select(2) }
+            row(tr("Время эфира", "Feed time"), if (f.zone.isEmpty()) tr("Все пояса", "All zones") else Labels.zone(f.zone, f.country), R.drawable.ic_guide) { select(2) }
         if (f.region.isNotEmpty()) {
             options.place(CheckBox(a).apply {
-                text = if (f.country == "RU") "Показывать и федеральные каналы" else "Включать общие каналы"
+                text = if (f.country == "RU") tr("Показывать и федеральные каналы", "Include national channels") else tr("Включать общие каналы", "Include national channels")
                 setTextColor(bright)
                 isChecked = f.national
                 setOnCheckedChangeListener { _,yes -> f = f.copy(national = yes) }
             },MATCH,dp(52))
         }
-        options.place(text("Время в программе указано по часам устройства.",13,muted).apply {
+        options.place(text(tr("Время в программе указано по часам устройства.", "Listings use the time zone of this device."),13,muted).apply {
             isSingleLine = false
         },MATCH,top=12,bottom=8)
         box.place(ScrollView(a).apply { addView(options) },MATCH,WRAP,1f)
         box.place(line().apply {
-            place(action("Вся страна") { finish(f.copy(region="",zone="",national=false)) }.apply { padding(5) },0,dp(48),1f)
-            place(action("Применить") { finish(f) }.apply { background=states(deep);setTextColor(mint);padding(4) },0,dp(48),1f,left=8)
+            place(action(tr("Вся страна", "Nationwide")) { finish(f.copy(region="",zone="",national=false)) }.apply { padding(5) },0,dp(48),1f)
+            place(action(tr("Применить", "Apply")) { finish(f) }.apply { background=states(deep);setTextColor(mint);padding(4) },0,dp(48),1f,left=8)
         },MATCH,top=10,bottom=4)
         show(box)
         if (tv) options.getChildAt(0)?.requestFocus()
@@ -133,16 +133,16 @@ internal class FiltersPanel(
         }
         val now = System.currentTimeMillis()
         val current = listOf(f.country, f.region, f.zone)[kind]
-        val all = listOf("Все страны", "Все регионы", "Все часовые пояса")[kind]
+        val all = listOf(tr("Все страны", "All countries"), tr("Все регионы", "All regions"), tr("Все часовые пояса", "All time zones"))[kind]
         val options = rows.map { (id, entries) ->
             val label = when(kind) {
                 0 -> Labels.country(id)
-                1 -> id
+                1 -> Labels.area(id)
                 else -> Geography.timeLabel(id, f.country, now)
             }
             val key = when (kind) {
                 0 -> Geography.countryKey(id)
-                1 -> Geography.key(id, entries.map { it.name.substringAfter(" · ", "") }.distinct().joinToString(" "))
+                1 -> Geography.key(id, label + " " + entries.map { it.name.substringAfter(" · ", "") }.distinct().joinToString(" "))
                 else -> Geography.key(label, id + " " + Labels.zone(id, f.country))
             }
             Item(id,label,key,entries.size)
@@ -173,12 +173,12 @@ internal class FiltersPanel(
         }
         list.adapter=data
         val box = line(true).apply { padding(12, 8) }
-        val title = top(listOf("Страна","Регион","Время эфира")[kind], ::location)
+        val title = top(listOf(tr("Страна", "Country"),tr("Регион", "Region"),tr("Время эфира", "Feed time"))[kind], ::location)
         box.place(title, MATCH)
-        val no = text("Нет совпадений. Попробуйте другое название.",15,muted).apply {
+        val no = text(tr("Нет совпадений. Попробуйте другое название.", "No matches. Try another name."),15,muted).apply {
             isSingleLine=false; padding(12,16); gravity=Gravity.CENTER
         }
-        val searchBox = input(listOf("Страна или код","Город или область","Город или пояс")[kind]) {
+        val searchBox = input(listOf(tr("Страна или код", "Country or code"),tr("Город или область", "City or region"),tr("Город или пояс", "City or time zone"))[kind]) {
             val query = searchTerms(it)
             visible = if(query.isEmpty()) listOf(first) + options else options.filter { item -> matchesTerms(item.key,query) }
             data.notifyDataSetChanged()
@@ -201,8 +201,8 @@ internal class FiltersPanel(
             else if (visible.isNotEmpty()) { list.requestFocus(); list.setSelection(0) }
             true
         }
-        val back = icon(R.drawable.ic_back, "Назад", 0) { dialog.dismiss(); location() }
-        val close = icon(R.drawable.ic_close, "Закрыть", 0) { dialog.dismiss() }
+        val back = icon(R.drawable.ic_back, tr("Назад", "Back"), 0) { dialog.dismiss(); location() }
+        val close = icon(R.drawable.ic_close, tr("Закрыть", "Close"), 0) { dialog.dismiss() }
         val searchRow = line().apply {
             place(back,dp(46),dp(46))
             place(searchBox,0,dp(46),1f)
@@ -253,17 +253,17 @@ internal class FiltersPanel(
 
     fun genres(online: (Channel) -> Boolean) = with(a) {
         val box = line(true).apply { padding(14, 9) }
-        box.place(top("Фильтры"), MATCH)
+        box.place(top(tr("Фильтры", "Filters")), MATCH)
         val options = line(true)
         val quick = line()
-        val chips = listOf("Есть сигнал", "HD и выше").map { label ->
+        val chips = listOf(tr("Есть сигнал", "Signal found"), tr("HD и выше", "HD and up")).map { label ->
             action(label) {}.apply {
                 padding(4,4); textSize = 14f
                 quick.place(this,0,dp(46),1f,right=4)
             }
         }
         options.place(quick,MATCH,bottom=12)
-        options.place(text("Жанры",18,bright,true),MATCH,bottom=4)
+        options.place(text(tr("Жанры", "Genres"),18,bright,true),MATCH,bottom=4)
         val base = scope()
         val order = listOf("movies","series","kids","sports","music","news","documentary","entertainment")
         val scoped = f.copy(genres=emptySet(),onlineOnly=false,minHeight=0,query="",guideOnly=false,favoritesOnly=false)
@@ -271,7 +271,7 @@ internal class FiltersPanel(
         val ids = (available.flatMap { it.genres } + f.genres).toSet().sortedWith(compareBy<String> {
             order.indexOf(it).takeIf { n -> n>=0 } ?: 99
         }.thenBy { Labels.category(it) })
-        val applyButton = action("Показать") { finish(f) }.apply {
+        val applyButton = action(tr("Показать", "Show")) { finish(f) }.apply {
             background=states(deep);setTextColor(mint);padding(4,0)
         }
         val controls=mutableMapOf<String,TextView>()
@@ -279,7 +279,7 @@ internal class FiltersPanel(
             val matches = available.filter { it.bestHeight >= f.minHeight && (!f.onlineOnly || online(it)) }
             val counts = matches.asSequence().flatMap { it.genres.asSequence() }.groupingBy { it }.eachCount()
             val n = matches.count { c -> f.genres.isEmpty() || c.genres.any { it in f.genres } }
-            applyButton.text = if(f.onlineOnly) "Проверить" else "Показать · " + n
+            applyButton.text = if(f.onlineOnly) tr("Проверить", "Check") else tr("Показать · ", "Show · ") + n
             chips.forEachIndexed { index, t ->
                 val selected = if(index==0) f.onlineOnly else f.minHeight != 0
                 t.setTextColor(if (selected) mint else muted)
@@ -291,8 +291,8 @@ internal class FiltersPanel(
                 t.isEnabled=selected || count>0 || f.onlineOnly
                 t.alpha=if(t.isEnabled) 1f else 0.38f
                 val genre = when (id) {
-                    "documentary" -> "Док. кино"
-                    "entertainment" -> "Развлечения"
+                    "documentary" -> tr("Док. кино", "Documentary")
+                    "entertainment" -> tr("Развлечения", "Entertainment")
                     else -> Labels.category(id)
                 }
                 t.text = genre + (if (genre.length >= 10) "\n" else "  ·  ") + count
@@ -327,7 +327,7 @@ internal class FiltersPanel(
         }
         box.place(ScrollView(a).apply {addView(options)},MATCH,WRAP,1f)
         box.place(line().apply {
-            place(action("Сбросить") { finish(f.copy(genres=emptySet(),onlineOnly=false,minHeight=0)) }.apply {padding(5)},0,dp(48),0.8f)
+            place(action(tr("Сбросить", "Reset")) { finish(f.copy(genres=emptySet(),onlineOnly=false,minHeight=0)) }.apply {padding(5)},0,dp(48),0.8f)
             place(applyButton,0,dp(48),1.2f,left=8)
         },MATCH,top=10,bottom=4)
         refresh()

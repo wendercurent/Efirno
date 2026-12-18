@@ -34,7 +34,7 @@ internal data class Reminder(val id:String,val name:String,val show:Show) {
         fun channel(context: Context):Boolean {
             val manager=context.getSystemService(NotificationManager::class.java)
             if(Build.VERSION.SDK_INT>=26) {
-                manager.createNotificationChannel(NotificationChannel(CHANNEL,"Начало передач",NotificationManager.IMPORTANCE_HIGH))
+                manager.createNotificationChannel(NotificationChannel(CHANNEL,tr("Начало передач", "Programme reminders"),NotificationManager.IMPORTANCE_HIGH))
                 if(manager.getNotificationChannel(CHANNEL)?.importance==NotificationManager.IMPORTANCE_NONE) return false
             }
             return Build.VERSION.SDK_INT<24 || manager.areNotificationsEnabled()
@@ -57,6 +57,7 @@ internal data class Reminder(val id:String,val name:String,val show:Show) {
 @Suppress("DEPRECATION")
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context,intent: Intent) {
+        Lang.configure(context)
         val list=Reminder.pending(context)
         if(intent.action==Intent.ACTION_BOOT_COMPLETED || intent.action==Intent.ACTION_MY_PACKAGE_REPLACED) {
             list.filter { it.show.start>System.currentTimeMillis() }.forEach {it.set(context,true)}

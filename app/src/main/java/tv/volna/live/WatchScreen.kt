@@ -29,13 +29,23 @@ class WatchScreen(
     similar: () -> Unit,
     private val minimize: () -> Unit,
     private val viewed: (Channel) -> Unit,
-    private val guide: (Channel) -> Unit
+    private val guide: (Channel) -> Unit,
+    captions: () -> Unit,
+    private val skipFailedTour: () -> Boolean
 ) {
     private val frame = FrameLayout(a)
     private val video = PlayerView(a).apply { useController = false; isFocusable = false }
     private val overlay = FrameLayout(a)
+    private val channelHint = a.text("",16,bright,true).apply {
+        background = a.shape(0xe5101b28.toInt(),14)
+        padding(15,10)
+        isSingleLine = false
+        maxLines = 2
+        visibility = View.GONE
+    }
+    private val fadeHint = Runnable { channelHint.appear(false) }
     private val identity = ChannelBadge(a, logos)
-    private val live = a.text("В ЭФИРЕ", 11, Color.WHITE, true).apply {
+    private val live = a.text(tr("В ЭФИРЕ", "LIVE"), 11, Color.WHITE, true).apply {
         letterSpacing = 0.06f
         gravity = Gravity.CENTER
         padding(9, 5)
@@ -55,13 +65,22 @@ class WatchScreen(
         padding(18, 12)
         background = a.shape(0xdd111926.toInt())
     }
-    private val retry = a.action("Повторить") { player.channel?.let { play(it, isLiked) } }
-    private val alternatives = a.action("Похожие", similar).apply {
+    private val cc = a.icon(R.drawable.ic_cc,tr("Субтитры","Subtitles"),0x990f1927.toInt(),bright,::toggleCaptions).apply {
+        visibility = View.GONE
+        setOnLongClickListener { captions(); true }
+    }
+    private val prefs = a.getSharedPreferences("volna",0)
+    private var lastControl: View? = null
+    private val consumed = mutableSetOf<Int>()
+    private lateinit var topRow: LinearLayout
+    var touring = false
+    private val retry = a.action(tr("Повторить", "Retry")) { player.channel?.let { play(it, isLiked, player.manualIndex) } }
+    private val alternatives = a.action(tr("Похожие", "Similar"), similar).apply {
         background = a.states(deep)
         setTextColor(mint)
     }
-    private val miniButton = a.icon(R.drawable.ic_mini, "Мини-плеер", 0x990f1927.toInt(), bright, minimize)
-    private val programmes = a.icon(R.drawable.ic_guide, "Программа канала", 0x990f1927.toInt()) {
+    private val miniButton = a.icon(R.drawable.ic_mini, tr("Мини-плеер", "Mini player"), 0x990f1927.toInt(), bright, minimize)
+    private val programmes = a.icon(R.drawable.ic_guide, tr("Программа канала", "Channel guide"), 0x990f1927.toInt()) {
         player.channel?.let(guide)
     }
     private val miniControls = a.line()
@@ -77,8 +96,8 @@ class WatchScreen(
     var mini = false
         private set
     val full get() = visible && !mini
-    private val heart = a.icon(R.drawable.ic_heart, "Избранное") { player.channel?.let(favorite) }
-    private val pause = a.icon(R.drawable.ic_pause, "Пауза", mint, ink) { pause() }.apply {
+    private val heart = a.icon(R.drawable.ic_heart, tr("Избранное", "Favourites")) { player.channel?.let(favorite) }
+    private val pause = a.icon(R.drawable.ic_pause, tr("Пауза", "Pause"), mint, ink) { pause() }.apply {
         padding(14)
         background = android.graphics.drawable.StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), a.shape(Color.WHITE, 34, mint))
@@ -86,14 +105,14 @@ class WatchScreen(
             addState(intArrayOf(), a.shape(mint, 34))
         }
     }
-    private val source = a.action("Поток", sources)
-    private val qualityButton = a.action("Авто", quality)
+    private val source = a.action(tr("Поток", "Source"), sources)
+    private val qualityButton = a.action(tr("Авто", "Auto"), quality)
     private val transport = a.line()
     private val bottom = a.line(true)
     private val actions = a.line()
     private var isLiked = false
     private var paused = false
-    private val hideControls = Runnable { overlay.visibility = View.GONE }
+    private val hideControls = Runnable { hidePanel() }
     val visible get() = frame.visibility == View.VISIBLE
     val player: Playback = Playback(a, video, health, ::status, ::playing)
     var schedule = Schedule()
@@ -102,38 +121,102 @@ class WatchScreen(
             refreshInfo()
         }
 
+    private fun updateCaptions() {
+        val state = player.captions
+        if (!state.hasSignal && cc.hasFocus()) {
+            (if (programmes.isShown) programmes else heart).requestFocus()
+        }
+        cc.appear(state.hasSignal)
+        cc.setColorFilter(if (state.isEnabled) mint else bright)
+        cc.contentDescription = if (state.speaking) tr("Автосубтитры · выключить","Auto captions · turn off") else if (state.isEnabled) tr("Выключить субтитры","Turn off subtitles")
+            else tr("Включить субтитры","Turn on subtitles")
+    }
+
+    private fun toggleCaptions() {
+        val state = player.captions
+        val message = when {
+            !state.hasSignal -> if (state.available().isEmpty())
+                tr("В этом эфире пока нет дорожки субтитров","No subtitle track in this stream yet")
+            else tr("Дорожка есть, ждём первую реплику","Track found, waiting for the first caption")
+            state.isEnabled -> {
+                state.select(false)
+                tr("Субтитры выключены","Subtitles off")
+            }
+            else -> {
+                state.select(true)
+                tr("Субтитры включены · Удерживайте CC для выбора языка",
+                    "Subtitles on · Hold CC to choose a language")
+            }
+        }
+        if (state.hasSignal && state.isEnabled && overlay.visibility == View.VISIBLE) hidePanel()
+        topMessage(message)
+    }
+
+    private fun topMessage(message: String) {
+        if (!full) return
+        val params = channelHint.layoutParams as FrameLayout.LayoutParams
+        params.topMargin = a.dp(if (overlay.visibility == View.VISIBLE) 70 else 22)
+        channelHint.layoutParams = params
+        channelHint.removeCallbacks(fadeHint)
+        channelHint.text = message
+        channelHint.appear(true)
+        channelHint.postDelayed(fadeHint,2800)
+    }
+
+    private fun positionCaptions() {
+        val subtitles = player.captions.overlay
+        var inset = 0
+        if (full && overlay.visibility == View.VISIBLE && subtitles.height > 0) {
+            val videoPosition = IntArray(2)
+            val barPosition = IntArray(2)
+            subtitles.getLocationInWindow(videoPosition)
+            bottom.getLocationInWindow(barPosition)
+            val controls = barPosition[1] + bottom.paddingTop
+            inset = (videoPosition[1] + subtitles.height - controls).coerceIn(0,subtitles.height / 2)
+        }
+        if (subtitles.paddingBottom != inset) subtitles.setPadding(0,0,0,inset)
+    }
+
     fun refreshInfo() {
         val c = player.channel ?: return
         val now = System.currentTimeMillis()
         val show = schedule.current(c.id, now)
         val next = schedule.next(c.id, now)
         miniLabel.text = c.name
-        miniInfo.text = if (next != null) "Далее   " + next.hours().substringBefore('–') + "  ·  " + next.title
-            else show?.title ?: Labels.category(c.genres.first())
+        miniInfo.text = if (next != null) tr("Далее   ", "Next   ") + next.hours().substringBefore('–') + "  ·  " + next.displayTitle
+            else show?.displayTitle ?: Labels.category(c.genres.first())
         timeline.visibility = if (show == null) View.INVISIBLE else View.VISIBLE
         timeline.progress = if (show == null) 0 else ((now - show.start) * 100 / (show.end - show.start)).toInt()
         info.isSingleLine = false
         info.maxLines = if (a.resources.configuration.screenWidthDp < 600) 2 else 1
         info.ellipsize = android.text.TextUtils.TruncateAt.END
         info.text = if (show == null) Labels.category(c.genres.first()) + "  ·  " +
-            (c.regions.firstOrNull() ?: Labels.country(c.country))
-        else show.hours() + "   " + show.title +
-            (if (next == null || next.title == show.title || a.resources.configuration.screenWidthDp < 600) "" else "    /    Далее   " + next.title)
+            (c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country))
+        else show.hours() + "   " + show.displayTitle +
+            (if (next == null || next.title == show.title || a.resources.configuration.screenWidthDp < 600) "" else tr("    /    Далее   ", "    /    Next   ") + next.displayTitle)
     }
 
     init {
+        player.captions.changed = ::updateCaptions
+        player.captions.notifyUser = ::topMessage
+        val reposition = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionCaptions() }
+        player.captions.overlay.addOnLayoutChangeListener(reposition)
+        bottom.addOnLayoutChangeListener(reposition)
         with(a) {
             frame.visibility = View.GONE
             frame.setBackgroundColor(Color.BLACK)
             root.addView(frame, MATCH, MATCH)
             root.addView(miniDescription, MATCH, WRAP)
             frame.addView(video, MATCH, MATCH)
+            frame.addView(channelHint, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply {
+                setMargins(dp(22),dp(22),dp(22),0)
+            })
             frame.addView(overlay, MATCH, MATCH)
             val top = line().apply {
                 setPadding(dp(18), dp(14), dp(18), dp(28))
                 background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(0xf209101b.toInt(), 0x8709101b.toInt(), 0))
-                place(icon(R.drawable.ic_back, "К каналам", 0x990f1927.toInt(), bright, back), dp(46), dp(46))
+                place(icon(R.drawable.ic_back, tr("К каналам", "Back to channels"), 0x990f1927.toInt(), bright, back), dp(46), dp(46))
                 place(efirnoLogo().apply { scaleType = ImageView.ScaleType.FIT_START },
                     0, dp(22), 1f, left = 14, right = 8)
                 place(clock.apply {
@@ -142,11 +225,13 @@ class WatchScreen(
                     format24Hour = "HH:mm"
                     setTextColor(bright)
                 }, right = 14)
+                place(cc, dp(46), dp(46), right = 6)
                 place(programmes, dp(46), dp(46), right = 6)
                 place(miniButton, dp(46), dp(46), right = 6)
                 heart.background = states(0x990f1927.toInt(), 24)
                 place(heart, dp(46), dp(46))
             }
+            topRow = top
             overlay.addView(top, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP))
             bottom.apply {
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -166,9 +251,9 @@ class WatchScreen(
                 }, MATCH)
                 place(timeline, MATCH, dp(4), top = 11, bottom = 10)
                 transport.apply {
-                    place(icon(R.drawable.ic_prev, "Предыдущий канал", 0x33ffffff) { zap(-1) }, dp(46), dp(46))
+                    place(icon(R.drawable.ic_prev, tr("Предыдущий канал", "Previous channel"), 0x33ffffff) { zap(-1) }, dp(46), dp(46))
                     place(pause, dp(56), dp(56), left = 18, right = 18)
-                    place(icon(R.drawable.ic_next, "Следующий канал", 0x33ffffff) { zap(1) }, dp(46), dp(46))
+                    place(icon(R.drawable.ic_next, tr("Следующий канал", "Next channel"), 0x33ffffff) { zap(1) }, dp(46), dp(46))
                 }
                 listOf(source to R.drawable.ic_signal, qualityButton to R.drawable.ic_tune).forEach { (v, res) ->
                     val icon = getDrawable(res)!!.mutate()
@@ -196,14 +281,14 @@ class WatchScreen(
             })
             miniControls.apply {
                 appear(false)
-                place(icon(R.drawable.ic_fullscreen, "На весь экран", 0xbb0f1822.toInt(), bright, minimize), dp(44), dp(44))
-                place(icon(R.drawable.ic_close, "Закрыть эфир", 0xbb0f1822.toInt(), bright, back), dp(44), dp(44), left = 5)
+                place(icon(R.drawable.ic_fullscreen, tr("На весь экран", "Full screen"), 0xbb0f1822.toInt(), bright, minimize), dp(44), dp(44))
+                place(icon(R.drawable.ic_close, tr("Закрыть эфир", "Close stream"), 0xbb0f1822.toInt(), bright, back), dp(44), dp(44), left = 5)
             }
             frame.addView(miniControls, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
             frame.isFocusable = true
             val toggle = View.OnClickListener {
                 if (mini) minimize()
-                else if (overlay.visibility == View.VISIBLE) overlay.visibility = View.GONE else show()
+                else if (overlay.visibility == View.VISIBLE) hidePanel() else show()
             }
             frame.setOnClickListener(toggle)
             video.setOnClickListener(toggle)
@@ -237,28 +322,31 @@ class WatchScreen(
         }
         if (full) {
             refreshInfo()
-            if (retry.visibility == View.VISIBLE) retry.requestFocus() else pause.requestFocus()
+            if (retry.visibility == View.VISIBLE) retry.requestFocus() else restoreControl()
         }
     }
 
     fun play(c: Channel, liked: Boolean, start: Int? = null) {
+        if (!visible) lastControl = null
         recorded = false
-        miniButton.appear(!c.restricted)
+        miniButton.appear(!c.restricted && !touring)
         programmes.appear(!c.restricted)
         frame.visibility = View.VISIBLE
         frame.keepScreenOn = true
         immersive(true)
         identity.bind(c)
-        name.text = c.name
+        name.text = if (touring) Labels.country(c.country) + "   ·   " + c.name else c.name
         live.visibility = View.INVISIBLE
         info.text = Labels.category(c.categories.first()) + "  ·  " +
-            (c.regions.firstOrNull() ?: Labels.country(c.country))
+            (c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country))
         resolution.text = ""
         liked(liked)
         paused = false
         pause.setImageResource(R.drawable.ic_pause)
-        pause.contentDescription = "Пауза"
+        pause.contentDescription = tr("Пауза", "Pause")
+        player.touring = touring
         player.play(c, start)
+        updateButtons()
         refreshInfo()
         show()
     }
@@ -267,14 +355,14 @@ class WatchScreen(
         isLiked = value
         heart.setImageResource(if (value) R.drawable.ic_liked else R.drawable.ic_heart)
         heart.setColorFilter(if (value) mint else bright)
-        heart.contentDescription = if (value) "Из избранного" else "В избранное"
+        heart.contentDescription = if (value) tr("Из избранного", "Remove from favourites") else tr("В избранное", "Add to favourites")
         delayHide()
     }
 
     fun updateButtons() {
         val total = player.channel?.sources?.size ?: 0
-        source.text = "Поток " + (player.index + 1) + "/" + total
-        qualityButton.text = if (player.limit == 0) "Авто" else "До " + player.limit + "p"
+        source.text = tr("Поток ", "Source ") + (player.index + 1) + "/" + total
+        qualityButton.text = if (player.limit == 0) tr("Авто", "Auto") else tr("До ", "Up to ") + player.limit + "p"
         delayHide()
     }
 
@@ -282,18 +370,19 @@ class WatchScreen(
         if (retry.visibility == View.VISIBLE) return
         paused = !player.pauseOrPlay()
         pause.setImageResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause)
-        live.text = if (paused) "ПАУЗА" else "В ЭФИРЕ"
+        live.text = if (paused) tr("ПАУЗА", "PAUSED") else tr("В ЭФИРЕ", "LIVE")
         live.background = a.shape(if (paused) panel else 0xffda3552.toInt(), 7)
-        pause.contentDescription = if (paused) "Продолжить" else "Пауза"
+        pause.contentDescription = if (paused) tr("Продолжить", "Resume") else tr("Пауза", "Pause")
         delayHide()
     }
 
     private fun status(message: String, failed: Boolean) {
         if (message.isNotBlank()) live.visibility = View.INVISIBLE
-        miniButton.appear(!failed && player.channel?.restricted == false)
+        if (failed && touring && skipFailedTour()) return
+        miniButton.appear(!failed && !touring && player.channel?.restricted == false)
         notice.text = message
         notice.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
-        alternatives.visibility = if (failed && player.channel?.restricted == false) View.VISIBLE else View.GONE
+        alternatives.visibility = if (failed && !touring && player.channel?.restricted == false) View.VISIBLE else View.GONE
         retry.visibility = if (failed) View.VISIBLE else View.GONE
         updateButtons()
         if (failed) {
@@ -309,7 +398,7 @@ class WatchScreen(
             player.channel?.let(viewed)
         }
         live.visibility = View.VISIBLE
-        live.text = if (paused) "ПАУЗА" else "В ЭФИРЕ"
+        live.text = if (paused) tr("ПАУЗА", "PAUSED") else tr("В ЭФИРЕ", "LIVE")
         live.background = a.shape(if (paused) panel else 0xffda3552.toInt(), 7)
         resolution.text = if (height > 0) height.toString() + "p" else ""
     }
@@ -319,32 +408,85 @@ class WatchScreen(
         if (!paused && retry.visibility != View.VISIBLE) overlay.postDelayed(hideControls, 4500)
     }
 
+    private fun hidePanel() {
+        if (retry.visibility == View.VISIBLE) return
+        overlay.findFocus()?.let { lastControl = it }
+        overlay.removeCallbacks(hideControls)
+        overlay.visibility = View.GONE
+        positionCaptions()
+        frame.requestFocus()
+    }
+
+    private fun restoreControl() {
+        if (overlay.hasFocus()) return
+        (lastControl?.takeIf { it.isShown && it.isEnabled } ?: pause).requestFocus()
+    }
+
     private fun show() {
+        channelHint.removeCallbacks(fadeHint)
+        channelHint.appear(false)
         refreshInfo()
         if (overlay.visibility != View.VISIBLE) {
             overlay.alpha = 0f
             overlay.visibility = View.VISIBLE
             overlay.animate().alpha(1f).setDuration(150).start()
         }
-        pause.requestFocus()
+        restoreControl()
+        overlay.post { positionCaptions() }
         delayHide()
     }
 
+    // A channel key should still change channels on the very next press.
+    private fun remoteZap(direction: Int, hidden: Boolean) {
+        val previous = player.channel
+        zap(direction)
+        if (!hidden || !full || previous === player.channel) return
+        hidePanel()
+        topMessage(name.text.toString())
+    }
+
     fun key(event: KeyEvent): Boolean {
+        val key = event.keyCode
+        if (event.action == KeyEvent.ACTION_UP) return consumed.remove(key)
+        if (event.repeatCount == 0) consumed.remove(key)
+        if (event.action != KeyEvent.ACTION_DOWN || key in consumed) return key in consumed
         val hidden = overlay.visibility != View.VISIBLE
-        val action = when (event.keyCode) {
-            KeyEvent.KEYCODE_CHANNEL_UP -> { -> zap(1) }
-            KeyEvent.KEYCODE_CHANNEL_DOWN -> { -> zap(-1) }
-            KeyEvent.KEYCODE_DPAD_UP -> if (hidden) ({ zap(1) }) else null
-            KeyEvent.KEYCODE_DPAD_DOWN -> if (hidden) ({ zap(-1) }) else null
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { -> show(); pause() }
-            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_LEFT,
-            KeyEvent.KEYCODE_DPAD_RIGHT -> if (hidden) ({ show() }) else null
+        val arrow = key in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
+        if (!hidden && arrow && retry.visibility != View.VISIBLE) {
+            val above = key == KeyEvent.KEYCODE_DPAD_UP && topRow.hasFocus()
+            val below = key == KeyEvent.KEYCODE_DPAD_DOWN && actions.hasFocus()
+            if (above || below) {
+                consumed.add(key)
+                hidePanel()
+                return true
+            }
+        }
+        val mapped = if (hidden && arrow) remoteAction(key) else null
+        val action: (() -> Unit)? = when {
+            key == KeyEvent.KEYCODE_CHANNEL_UP || key == KeyEvent.KEYCODE_MEDIA_NEXT ||
+                mapped == ArrowAction.NEXT -> ({ remoteZap(1,hidden) })
+            key == KeyEvent.KEYCODE_CHANNEL_DOWN || key == KeyEvent.KEYCODE_MEDIA_PREVIOUS ||
+                mapped == ArrowAction.PREVIOUS -> ({ remoteZap(-1,hidden) })
+            key == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || mapped == ArrowAction.PAUSE -> ({ show(); pause() })
+            mapped == ArrowAction.GUIDE && player.channel?.restricted == false -> ({ player.channel?.let(guide) })
+            mapped == ArrowAction.MINI && !touring && player.channel?.restricted == false -> minimize
+            hidden && (arrow || key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER) -> ::show
+            key == KeyEvent.KEYCODE_CAPTIONS -> ::toggleCaptions
             else -> null
         }
         if (action == null) { delayHide(); return false }
-        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) action.invoke()
+        consumed.add(key)
+        if (event.repeatCount == 0) action.invoke()
         return true
+    }
+
+    internal fun remoteAction(key: Int): ArrowAction {
+        val fallback = when(key) {
+            KeyEvent.KEYCODE_DPAD_UP -> ArrowAction.NEXT
+            KeyEvent.KEYCODE_DPAD_DOWN -> ArrowAction.PREVIOUS
+            else -> ArrowAction.CONTROLS
+        }
+        return ArrowAction.read(prefs.getString("arrow.$key", null),fallback)
     }
 
     private val gestures = GestureDetector(a, object : GestureDetector.SimpleOnGestureListener() {
@@ -370,7 +512,7 @@ class WatchScreen(
         overlay.removeCallbacks(hideControls)
         miniControls.appear(value)
         immersive(!value)
-        if (value) overlay.appear(false)
+        if (value) { consumed.clear(); overlay.appear(false); channelHint.appear(false); positionCaptions() }
         else {
             frame.layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
             show()
@@ -395,6 +537,10 @@ class WatchScreen(
     }
 
     fun hide() {
+        channelHint.removeCallbacks(fadeHint)
+        channelHint.appear(false)
+        consumed.clear()
+        lastControl = null
         mini = false
         frame.isFocusable = true
         miniDescription.appear(false)

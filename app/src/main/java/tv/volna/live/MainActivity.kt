@@ -65,8 +65,25 @@ class MainActivity : Activity() {
     private lateinit var screen: WatchScreen
     private val epgWorker = Executors.newSingleThreadExecutor()
     private var schedule = Schedule()
+    private var preferencesPanel: SettingsPanel? = null
+    private var confirmedOnly = false
+    private val translation by lazy { GuideTranslation(this) {
+        if (!isDestroyed && active && !adultSection) {
+            if (!screen.full) render(false)
+            if (screen.visible) screen.refreshInfo()
+        }
+    } }
+    private fun translateGuide() {
+        val country = guideCountry()
+        val ids = channels.asSequence().filter { !it.restricted && it.country == country }.map { it.id }.toSet()
+        translation.apply(schedule,country,ids)
+    }
     private var guideBusy = false
-    private var guideAttempt = 0L
+    private val guideAttempt = mutableMapOf<String,Long>()
+    private val guides = linkedMapOf<String,Schedule>()
+    private var pendingGuide = false
+    private var pendingForce = false
+    private fun guideCountry() = filters.country.ifBlank { "RU" }
     private var tab = 0
     private var guideTime = 0L
     private var subset: Shelf? = null
@@ -77,6 +94,10 @@ class MainActivity : Activity() {
     private var recent = emptyList<String>()
     private var ordered = emptyList<String>()
     private var lastStrip = ""
+    private var tour: WorldTour? = null
+    private var tourSkips = 0
+    private var tourPosition = 0
+    private var tourOffset = 0
     private var returnTab = 0
     private var waiting: Reminder? = null
     private var launchId: String? = null
@@ -107,8 +128,15 @@ class MainActivity : Activity() {
         region = prefs.getString("region","").orEmpty(), zone=prefs.getString("zone","").orEmpty(),
         national = prefs.getBoolean("national",false))
 
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(Lang.configure(base))
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        settingsState.release = Updates.cached(prefs)
+        val keep = settingsState.release
+        releaseWorker.execute { Updates.clean(applicationContext,keep) }
         favorites = prefs.getStringSet("favorites", emptySet()).orEmpty().toSet()
         filters = savedFilters()
         recent=library.read("recent")
@@ -125,9 +153,11 @@ class MainActivity : Activity() {
             insets
         }
         buildHome()
-        empty.text = "Открываем каталог…"
-        screen = WatchScreen(this, root, logos, health, ::backToGrid, ::zap, ::toggleFavorite, ::chooseSource, ::quality, ::similar, ::toggleMini, ::record, ::programmes)
+        empty.text = tr("Открываем каталог…", "Opening channels…")
+        screen = WatchScreen(this, root, logos, health, ::backToGrid, ::zap, ::toggleFavorite, ::chooseSource, ::quality, ::similar, ::toggleMini, ::record, ::programmes, ::captions, ::skipFailedTour)
         screen.player.limit = prefs.getInt("limit", 0)
+        Languages.shared.ready = { if (!isDestroyed && translation.target.isNotEmpty()) translateGuide() }
+        adapter.reception = screen.player.reception
         setContentView(root)
         resize()
         render()
@@ -140,7 +170,7 @@ class MainActivity : Activity() {
                     if (repository.due()) refresh(false)
                 }.onFailure {
                     android.util.Log.e("Volna", "Catalogue load failed", it)
-                    empty.text = "Не удалось открыть список. Обновите каталог в настройках."
+                    empty.text = tr("Не удалось открыть список. Обновите каталог в настройках.", "Could not open the list. Refresh the catalogue in Settings.")
                     refresh(true)
                 }
             }
@@ -162,12 +192,12 @@ class MainActivity : Activity() {
         if(tv) toolbar.place(TextClock(this).apply {
             setTextColor(muted);textSize=16f;format12Hour="HH:mm";format24Hour="HH:mm"
         },right=12)
-        lock=icon(R.drawable.ic_lock,"Закрыть раздел",deep,mint) { relock() }.apply { appear(false) }
+        lock=icon(R.drawable.ic_lock,tr("Закрыть раздел", "Lock section"),deep,mint) { relock() }.apply { appear(false) }
         toolbar.place(lock,dp(44),dp(44))
-        toolbar.place(icon(R.drawable.ic_search,"Поиск",0) { showSearch(true) },dp(46),dp(46))
-        toolbar.place(icon(R.drawable.ic_tune,"Настройки",0) { settings() },dp(46),dp(46))
+        toolbar.place(icon(R.drawable.ic_search,tr("Поиск", "Search"),0) { showSearch(true) },dp(46),dp(46))
+        toolbar.place(icon(R.drawable.ic_tune,tr("Настройки", "Settings"),0) { settings() },dp(46),dp(46))
 
-        search=input("Канал, фильм или сериал") {
+        search=input(tr("Канал, фильм или сериал", "Channel, film or series")) {
             filters=filters.copy(query=searchTerms(it))
             render()
         }.apply {
@@ -184,10 +214,10 @@ class MainActivity : Activity() {
             padding(0,5)
             place(search,0,dp(48),1f)
             if(!tv || packageManager.hasSystemFeature("android.hardware.microphone"))
-                place(icon(R.drawable.ic_mic,"Голосовой поиск",0,mint) { voice() },dp(46),dp(46))
-            place(icon(R.drawable.ic_close,"Закрыть поиск",0) { showSearch(false) },dp(46),dp(46))
+                place(icon(R.drawable.ic_mic,tr("Голосовой поиск", "Voice search"),0,mint) { voice() },dp(46),dp(46))
+            place(icon(R.drawable.ic_close,tr("Закрыть поиск", "Close search"),0) { showSearch(false) },dp(46),dp(46))
         }
-        sections=listOf("Главная","Каналы","Программа","Моё").mapIndexed { i,name ->
+        sections=listOf(tr("Главная", "Home"),tr("Каналы", "Channels"),tr("Программа", "Guide"),tr("Моё", "My TV")).mapIndexed { i,name ->
             action(name) {
                 if (searching) hideSearch()
                 setTab(i)
@@ -231,7 +261,8 @@ class MainActivity : Activity() {
             background=states(0);isFocusable=true
             setOnClickListener {
                 when {
-                    tab==2 && !schedule.hasCurrent(System.currentTimeMillis()) -> loadGuide(true)
+                    tab==2 && guides[guideCountry()]?.hasCurrent(System.currentTimeMillis()) != true -> loadGuide(true)
+                    confirmedOnly && tab == 1 && !adultSection -> { confirmedOnly = false; render() }
                     this@MainActivity.filters.onlineOnly -> checkGroup(true)
                     searching -> showSearch(false)
                     tab==3 -> setTab(1)
@@ -310,7 +341,7 @@ class MainActivity : Activity() {
     }
 
     private fun toggleMini() {
-        if(adultSection || !screen.visible) return
+        if(adultSection || !screen.visible || tour != null) return
         val mini=!screen.mini
         home.appear(mini)
         screen.compact(mini)
@@ -345,6 +376,12 @@ class MainActivity : Activity() {
 
     override fun onConfigurationChanged(config:Configuration) {
         super.onConfigurationChanged(config)
+        val popup = preferencesPanel
+        if (popup?.isShowing == true && popup.wide != (tv || config.screenWidthDp >= 670)) {
+            val page = popup.section
+            popup.dismiss()
+            settings(page)
+        }
         resize()
         screen.resize()
         render(false)
@@ -386,18 +423,64 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun voice() {
-        if(adultSection) {message("В закрытом разделе доступен только ввод с клавиатуры"); return}
+        if(adultSection) {message(tr("В закрытом разделе доступен только ввод с клавиатуры", "Only keyboard input is available here")); return}
         val request=android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,"ru-RU")
-            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,"Название канала или передачи")
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,tr("ru-RU", "en-US"))
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,tr("Название канала или передачи", "Channel or programme title"))
         try { startActivityForResult(request,341) }
-        catch (_:Exception) { message("На устройстве нет службы распознавания речи");keyboard(true) }
+        catch (_:Exception) { message(tr("На устройстве нет службы распознавания речи", "Speech recognition is unavailable on this device"));keyboard(true) }
     }
 
-    @Deprecated("Legacy Android speech recognizer activity")
+    private fun pickSpeechZip(model: SpeechModel) {
+        prefs.edit().putString("speech.pendingZip",model.id).apply()
+        try {
+            val picker = android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("*/*")
+            startActivityForResult(picker,342)
+        } catch (_: Exception) {
+            prefs.edit().remove("speech.pendingZip").apply()
+            message(tr("На устройстве нет приложения для выбора файлов","No document picker is available"))
+        }
+    }
+
+    @Deprecated("Legacy Android activity results")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:android.content.Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if (requestCode == 343 || requestCode == 344) {
+            main.post {
+                if (!active || isDestroyed) return@post
+                val release = settingsState.release ?: return@post
+                settings(6)
+                if (requestCode == 343 && Updates.canInstall(this) && Updates.apk(this,release).isFile) {
+                    downloadApk(release)
+                } else {
+                    settingsState.feedback = if (requestCode == 343)
+                        tr("Для обновления разрешите установку из Эфирно и нажмите «Установить».",
+                            "Allow installs from Efirno, then select Install.")
+                    else if (resultCode == RESULT_CANCELED) tr("APK сохранён. Установку можно повторить.","APK saved. You can try installing again.")
+                    else if (resultCode == RESULT_OK) tr("Обновление установлено","Update installed")
+                    else tr("Android не установил обновление. Проверьте свободное место и разрешения.",
+                        "Android could not install this update. Check free space and install permissions.")
+                    preferencesPanel?.refreshUpdates()
+                }
+            }
+        }
+        if (requestCode == 342) {
+            val id = prefs.getString("speech.pendingZip",null) ?: return
+            prefs.edit().remove("speech.pendingZip").apply()
+            val speech = SpeechModels.get(this)
+            val model = speech.list.firstOrNull { it.id == id } ?: return
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri?.scheme == "content") speech.install(model,uri)
+            else if (resultCode == RESULT_OK) message(tr("Выберите ZIP в «Загрузках»","Choose a ZIP from Downloads"))
+            main.post {
+                if (active && !isDestroyed) {
+                    settings(2)
+                    preferencesPanel?.revealModel(id)
+                }
+            }
+        }
         if(requestCode==341) {
             if (resultCode==RESULT_OK && !adultSection) data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let {
                 if (!searching) showSearch(true)
@@ -415,16 +498,16 @@ class MainActivity : Activity() {
         if(filters.region.isNotEmpty() && channels.none {it.country==filters.country && filters.region in it.regions}) filters=Filters(country=filters.country)
         render()
         launchChannel()
-        if (tv && toolbar.visibility == View.VISIBLE && !grid.hasFocus() && !screen.full && dialog?.isShowing != true)
+        if (tv && toolbar.visibility == View.VISIBLE && !grid.hasFocus() && !screen.full && dialog?.isShowing != true && preferencesPanel?.isShowing != true)
             focusContent()
         queueChecks()
         loadGuide(network = autoCheck())
     }
 
     private fun refresh(manual: Boolean) {
-        if (refreshing) { if (manual) message("Обновление уже идёт"); return }
+        if (refreshing) { if (manual) message(tr("Обновление уже идёт", "Already refreshing")); return }
         refreshing = true
-        if (manual) message("Обновляем каталог в фоне")
+        if (manual) message(tr("Обновляем каталог в фоне", "Refreshing the catalogue"))
         worker.execute {
             val result = runCatching { repository.refresh() }
             main.post {
@@ -432,10 +515,10 @@ class MainActivity : Activity() {
                 refreshing = false
                 result.onSuccess {
                     if (screen.visible) pending = it else applyChannels(it)
-                    if (manual) message("Каталог обновлён")
+                    if (manual) message(tr("Каталог обновлён", "Catalogue updated"))
                     if (!adultSection && !screen.visible && (manual || autoCheck())) checkGroup(manual)
                 }.onFailure {
-                    if (manual) message("Не удалось обновить. Сохранён прежний каталог.")
+                    if (manual) message(tr("Не удалось обновить. Сохранён прежний каталог.", "Refresh failed. Kept the previous catalogue."))
                 }
             }
         }
@@ -443,13 +526,17 @@ class MainActivity : Activity() {
 
 
     private fun filtersReset() {
+        confirmedOnly=false
         filters=filters.copy(genres=emptySet(),
             onlineOnly=false,minHeight=0,category="")
     }
     private fun picker()=FiltersPanel(this,tv,channels,adultSection,filters,{ dialog=it }) { result ->
         val changed=result.country!=filters.country || result.zone!=filters.zone || result.region!=filters.region ||
             result.national!=filters.national
+        val countryChanged = result.country != filters.country
         filters=result
+        if (countryChanged) translateGuide()
+        if (countryChanged && !adultSection) loadGuide(network = autoCheck() || tab == 2 || searching)
         if(changed) {
             subset=null
             if(!adultSection) prefs.edit().putString("country",result.country).putString("region",result.region)
@@ -497,79 +584,116 @@ class MainActivity : Activity() {
         if(index==2) loadGuide()
         render()
         if(index==0) homePage.scroll.post { homePage.scroll.scrollTo(0,0) }
-        if(tv && !navigation.hasFocus()) focusContent()
+        if (tv) {
+            if (navigation.hasFocus()) sections[index].requestFocus() else focusContent()
+        }
     }
 
     private fun updateStrip() {
         val f=filters
-        val key=listOf(tab,subset,mine,f.genres,f.minHeight,f.onlineOnly,guideTime,searching,adultSection,if(tab==2) System.currentTimeMillis()/3600000L else 0L).joinToString()
+        val key=listOf(tab,subset,mine,confirmedOnly,f.genres,f.minHeight,f.onlineOnly,guideTime,searching,adultSection,if(tab==2) System.currentTimeMillis()/3600000L else 0L).joinToString()
         optionStrip.appear(tab!=0 && !(searching && resources.configuration.screenHeightDp < 420 && search.hasFocus()))
         if(lastStrip==key) return
         lastStrip=key
-        val previous = options.indexOfChild(options.focusedChild)
-        options.removeAllViews()
-        fun chip(label:String, selected:Boolean=false, iconId:Int=0, click:()->Unit) {
-            options.place(action(label,click).apply {
-                padding(12,5);textSize=14f
-                if(iconId!=0) symbol(iconId,if(selected) mint else muted,18)
+        // Keep the focused view attached. Detaching it makes Android focus the first sidebar entry.
+        val focused = options.focusedChild as? TextView
+        val oldSlot = options.indexOfChild(focused)
+        for (i in options.childCount - 1 downTo 0) {
+            if (options.getChildAt(i) !== focused) options.removeViewAt(i)
+        }
+        var slot = 0
+        var kept = false
+        val narrow = !tv && resources.configuration.screenWidthDp < 425
+        fun chip(label:String, selected:Boolean=false, iconId:Int=0, id:String=label, click:()->Unit) {
+            val existing = focused?.takeIf { it.tag == id && !kept }
+            val button = existing ?: action(label,click)
+            button.apply {
+                tag = id
+                text = label
+                setOnClickListener { click() }
+                padding(if (narrow) 9 else 12,5)
+                textSize=if (narrow) 13f else 14f
+                if(iconId!=0 && (!narrow || id == "tour")) symbol(iconId,if(selected) mint else muted,18)
+                else setCompoundDrawables(null,null,null,null)
                 background=states(if(selected) deep else panel,12)
                 setTextColor(if(selected) mint else bright)
-            }, WRAP,dp(45),right=7)
+            }
+            if (existing != null) kept = true
+            else options.addView(button,slot,LinearLayout.LayoutParams(WRAP,dp(45)).apply { rightMargin=dp(7) })
+            slot++
+        }
+        fun worldTourButton() {
+            chip(tr("Вокруг света","World tour"), false, R.drawable.ic_shuffle, "tour") { startTour() }
         }
         if(adultSection) {
-            chip("Закрыть 18+",true,R.drawable.ic_lock) { relock() }
+            chip(tr("Закрыть 18+", "Lock 18+"),true,R.drawable.ic_lock) { relock() }
         } else if(tab==3) {
             if (mine.startsWith("list:")) {
                 chip(mine.drop(5).take(22),true,R.drawable.ic_channels) { collections(null) }
-                chip("Удалить") { deleteList() }
+                chip(tr("Удалить", "Delete")) { deleteList() }
             }
-            chip("Избранное",mine=="",R.drawable.ic_heart) { mine="";render() }
-            chip("История",mine=="history") { mine="history";render() }
-            chip("Подборки",mine.startsWith("list:")) { collections(null) }
-            chip("Напоминания",false,R.drawable.ic_bell) { reminders() }
-            if(mine=="history" && recent.isNotEmpty()) chip("Очистить") {
-                dialog=AlertDialog.Builder(this).setTitle("Очистить историю?").setNegativeButton("Отмена",null)
-                    .setPositiveButton("Очистить") {_,_-> recent=emptyList(); library.store("recent",recent); lastStrip=""; render() }.show()
+            chip(tr("Избранное", "Favourites"),mine=="",R.drawable.ic_heart) { mine="";render() }
+            chip(tr("История", "History"),mine=="history") { mine="history";render() }
+            chip(tr("Подборки", "Lists"),mine.startsWith("list:")) { collections(null) }
+            chip(tr("Напоминания", "Reminders"),false,R.drawable.ic_bell) { reminders() }
+            if(mine=="history" && recent.isNotEmpty()) chip(tr("Очистить", "Clear")) {
+                dialog=AlertDialog.Builder(this).setTitle(tr("Очистить историю?", "Clear watch history?")).setNegativeButton(tr("Отмена", "Cancel"),null)
+                    .setPositiveButton(tr("Очистить", "Clear")) {_,_-> recent=emptyList(); library.store("recent",recent); lastStrip=""; render() }.show()
             }
         } else if(tab!=0) {
-            if(subset!=null) chip(subset!!.title,true,R.drawable.ic_close) { setTab(1) }
+            if(subset!=null) chip(subset!!.title,true,R.drawable.ic_close,"subset") { subset=null; render() }
             val active=f.genres.isNotEmpty() || f.minHeight>0 || f.onlineOnly
             val label=when(f.genres.size) {
-                0 -> "Фильтры"
+                0 -> tr("Фильтры", "Filters")
                 1 -> Labels.category(f.genres.first())
-                else -> "Жанры · "+f.genres.size
+                else -> tr("Жанры · ", "Genres · ")+f.genres.size
             }
-            chip(label,active,R.drawable.ic_find) {picker().genres(::good)}
+            chip(label,active,R.drawable.ic_find,"filters") {picker().genres(::good)}
             if(active) {
                 if(f.minHeight>0) chip("HD+",true) { filters=filters.copy(minHeight=0);render() }
-                if(f.onlineOnly) chip("Есть сигнал",true,R.drawable.ic_signal) { signalDialog() }
-                chip("Сбросить",false,R.drawable.ic_close) { filtersReset();render() }
+                if(f.onlineOnly) chip(tr("Есть сигнал", "Signal found"),true,R.drawable.ic_signal,"signal") { signalDialog() }
+                chip(tr("Сбросить", "Reset"),false,R.drawable.ic_close) { filtersReset();render() }
             }
             if(tab==2) {
-                chip("Сейчас",guideTime==0L) { guideTime=0;render() }
+                chip(tr("Сейчас", "Now"),guideTime==0L) { guideTime=0;render() }
                 val start=System.currentTimeMillis()/3600000L*3600000L
                 val date=java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT)
                 for(i in 1..24) {
                     val t=start+i*3600000L
                     val name=date.format(java.util.Date(t))
-                    chip(if(name=="00:00") "Завтра · 00:00" else name,t==guideTime) { guideTime=t;render() }
+                    chip(if(name=="00:00") tr("Завтра · 00:00", "Tomorrow · 00:00") else name,t==guideTime, id="time:$t") { guideTime=t;render() }
                 }
             } else if(subset==null && !f.onlineOnly) {
-                chip("Сигнал",false,R.drawable.ic_signal) {
+                chip(tr("Сигнал", "Signal"),false,R.drawable.ic_signal,"signal") {
                     if(filters.onlineOnly) signalDialog() else { filters=filters.copy(onlineOnly=true);render();checkGroup(false) }
                 }
-                if(!searching) chip("Только началось") { subset=Shelf.STARTED; render() }
+                if (narrow && !searching) worldTourButton()
+                if(!searching) chip(tr("Только началось", "Just started"),id="subset") { subset=Shelf.STARTED; render() }
             }
         }
-        if(count.parent==null) options.place(count,WRAP,dp(44),left=5,right=5)
+        if (tab == 1 && !adultSection) chip(if (confirmedOnly) tr("Снять CC","Clear CC") else tr("Были субтитры","Seen with CC"),
+            confirmedOnly,R.drawable.ic_cc,"verifiedcc") {
+            confirmedOnly = !confirmedOnly
+            render()
+        }
+        if (tab == 1 && !adultSection && !searching && (!narrow || subset != null || f.onlineOnly)) worldTourButton()
+        if (focused != null && !kept) {
+            if (slot > 0) options.getChildAt(oldSlot.coerceIn(0,slot-1)).requestFocus()
+            options.removeView(focused)
+        }
+        options.place(count,WRAP,dp(44),left=5,right=5)
         optionStrip.post {
-            if (previous >= 0 && !screen.full && !search.hasFocus() && !grid.hasFocus() && !navigation.hasFocus())
-                options.getChildAt(previous.coerceAtMost(options.childCount - 2))?.requestFocus()
-            else if (tab!=2 || guideTime==0L) optionStrip.scrollTo(0,0)
+            if (lastStrip != key || screen.full) return@post
+            val button = options.focusedChild
+            if (button != null) {
+                val edge = (button.right - optionStrip.width + dp(8)).coerceAtLeast(0)
+                optionStrip.scrollTo(optionStrip.scrollX.coerceIn(edge,maxOf(edge,button.left)),0)
+            } else if (focused == null && (tab != 2 || guideTime == 0L)) optionStrip.scrollTo(0,0)
         }
     }
 
     private fun render(resetPosition:Boolean=true) {
+        val returnToResults = grid.hasFocus() || empty.hasFocus()
         val f=filters
         val now=System.currentTimeMillis()
         if (guideTime in 1..now) guideTime=0L
@@ -594,7 +718,7 @@ class MainActivity : Activity() {
                 else -> schedule.current(c.id,now)
             }
             if(show!=null) shows[c.id]=show
-            (tab!=2 || show!=null) && (!f.onlineOnly || good(c)) &&
+            (tab != 1 || adultSection || !confirmedOnly || screen.player.reception.captions(c)) && (tab!=2 || show!=null) && (!f.onlineOnly || good(c)) &&
                 (f.query.isEmpty() || matchesTerms(c.searchKey,f.query) || (show!=null && matchesTerms(show.key,f.query)))
         }
         adapter.channels=if(f.query.isEmpty()) rows else rows.sortedBy { c ->
@@ -622,23 +746,27 @@ class MainActivity : Activity() {
         grid.appear(!atHome && rows.isNotEmpty())
         empty.appear(if(atHome) scope.isEmpty() else rows.isEmpty())
         empty.text=when {
-            channels.isEmpty() -> "Открываем каталог…"
-            tab==3 -> "Здесь пока пусто. Откройте каналы и нажмите на сердце или удерживайте OK."
-            tab==2 && guideBusy -> "Загружаем телепрограмму…"
-            tab==2 && !schedule.hasCurrent(now) -> "Программа недоступна. Нажмите для обновления."
-            tab==2 && scope.none { it.id in schedule.shows } -> "Для выбранных каналов нет программы. Смените регион или фильтры."
-            f.onlineOnly && health.running -> "Проверяем источники… "+health.completed+" / "+health.total
-            f.onlineOnly -> "Нет подтверждённых эфиров. Нажмите для проверки."
-            f.query.isNotBlank() && guideBusy -> "Загружаем программу для поиска…"
-            searching -> "Совпадений нет. Измените запрос или закройте поиск."
-            selected!=null -> "Передач пока нет. Нажмите, чтобы открыть каналы."
-            else -> "Совпадений нет. Нажмите, чтобы снять фильтры и сохранить страну и регион."
+            channels.isEmpty() -> tr("Открываем каталог…", "Opening channels…")
+            tab==3 -> tr("Здесь пока пусто. Откройте каналы и нажмите на сердце или удерживайте OK.", "Nothing here yet. Tap the heart on a channel or hold OK.")
+            tab==2 && guideBusy -> tr("Загружаем телепрограмму…", "Loading guide…")
+            tab==2 && !schedule.hasCurrent(now) -> tr("Программа недоступна. Нажмите для обновления.", "Guide unavailable. Select to retry.")
+            tab==2 && scope.none { it.id in schedule.shows } -> tr("Для выбранных каналов нет программы. Смените регион или фильтры.", "No listings for these channels. Change your region or filters.")
+            f.onlineOnly && health.running -> tr("Проверяем источники… ", "Checking sources… ")+health.completed+" / "+health.total
+            confirmedOnly && tab == 1 && !adultSection -> tr("Здесь ещё не встречались субтитры. Нажмите, чтобы снять фильтр CC.", "No captions seen here yet. Select to clear the CC filter.")
+            f.onlineOnly -> tr("Нет подтверждённых эфиров. Нажмите для проверки.", "No confirmed streams. Select to check.")
+            f.query.isNotBlank() && guideBusy -> tr("Загружаем программу для поиска…", "Loading listings for search…")
+            searching -> tr("Совпадений нет. Измените запрос или закройте поиск.", "No matches. Change your query or close search.")
+            selected!=null -> tr("Передач пока нет. Нажмите, чтобы открыть каналы.", "No shows yet. Select to open channels.")
+            else -> tr("Совпадений нет. Нажмите, чтобы снять фильтры и сохранить страну и регион.", "No matches. Select to clear filters and keep your region.")
         }
-        val placeName = f.region.ifEmpty { Labels.country(f.country).ifBlank { "Все страны" } }
+        val placeName = Labels.area(f.region).ifEmpty { Labels.country(f.country).ifBlank { tr("Все страны", "All countries") } }
         location.text=if(adultSection) "18+" else if(!useRail && placeName.endsWith(" область"))
             placeName.removeSuffix(" область")+" обл." else placeName
-        location.contentDescription="Мой регион · "+placeName
+        location.contentDescription=tr("Мой регион · ", "My region · ")+placeName
         lock.appear(adultSection)
+        if (returnToResults && !atHome && !screen.full && !search.hasFocus()) {
+            if (rows.isEmpty()) empty.requestFocus() else grid.requestFocus()
+        }
         updateNav()
         updateStrip()
         updateCount()
@@ -657,8 +785,9 @@ class MainActivity : Activity() {
     private fun updateCount() {
         count.text = when {
             adultSection -> adapter.count.toString()
-            health.running -> (if (resources.configuration.screenWidthDp <= 380) "Сеть  " else "Проверка  ") + health.completed + "/" + health.total
-            guideBusy -> "Программа…"
+            health.running -> (if (resources.configuration.screenWidthDp <= 380) tr("Сеть  ", "Network  ") else tr("Проверка  ", "Checking  ")) + health.completed + "/" + health.total
+            guideBusy -> tr("Программа…", "Guide…")
+            Lang.english -> adapter.count.toString() + if (adapter.count == 1) " channel" else " channels"
             else -> adapter.count.toString() + "  канал" + when {
                 adapter.count % 100 in 11..14 -> "ов"
                 adapter.count % 10 == 1 -> ""
@@ -670,25 +799,65 @@ class MainActivity : Activity() {
 
     private fun loadGuide(force: Boolean = false, network: Boolean = true) {
         val now = System.currentTimeMillis()
-        if (channels.isEmpty() || adultSection || guideBusy ||
-            !force && now - guideAttempt in 0 until (if (schedule.hasCurrent(now)) 3600000L else 180000L)) return
+        if (channels.isEmpty() || adultSection) return
+        val country = guideCountry()
+        if (guideBusy) {
+            pendingGuide = pendingGuide || network
+            pendingForce = pendingForce || force
+            return
+        }
+        if (Guide.sources(country).isEmpty()) {
+            if (force) message(tr("Для этой страны пока нет программы","No guide for this country yet"))
+            return
+        }
+        val interval = if (guides[country]?.hasCurrent(now) == true) 3600000L else 180000L
+        if (!force && now - (guideAttempt[country] ?: 0L) in 0 until interval) return
         val snapshot = channels
-        if (network) guideAttempt = now
+        if (network) guideAttempt[country] = now
         guideBusy = true
+        settingsState.guideFeedback = Labels.country(country)
+        settingsState.guideTransfer = TransferStatus(tr("Чтение программы…","Reading guide…"))
+        preferencesPanel?.refreshGuide()
         updateCount()
         epgWorker.execute {
-            val result = runCatching { Guide.load(filesDir, snapshot, force, network) { assets.open("local-guide.bin") } }.getOrNull()
+            val result = runCatching {
+                Guide.load(filesDir, snapshot, force, network, country, { progress ->
+                    main.post {
+                        settingsState.guideTransfer = progress
+                        preferencesPanel?.redrawProgress()
+                    }
+                }) { assets.open("local-guide.bin") }
+            }.getOrNull()
             main.post {
                 if (isDestroyed) return@post
                 guideBusy = false
-                if (result != null && result.shows.isNotEmpty()) schedule = result
-                if (!network && !schedule.hasCurrent(now) && (tab == 2 || searching)) loadGuide()
+                settingsState.guideTransfer = null
+                settingsState.guideFeedback = ""
+                if (result != null && result.shows.isNotEmpty()) {
+                    guides.remove(country)
+                    guides[country] = result
+                    while (guides.size > 3) {
+                        val oldest = guides.keys.first()
+                        guides.remove(oldest)
+                        guideAttempt.remove(oldest)
+                    }
+                    schedule = Schedule(buildMap { guides.values.forEach { putAll(it.shows) } })
+                    translateGuide()
+                }
+                val retry = pendingGuide || (!network && guides[country]?.hasCurrent(now) != true && (tab == 2 || searching))
+                val again = pendingForce
+                pendingGuide = false
+                pendingForce = false
+                if (retry || country != guideCountry()) loadGuide(again, retry || autoCheck())
                 screen.schedule = schedule
                 if (!screen.full) render(false)
-                if (force && active && !adultSection) {
-                    val count = schedule.shows.count { (_, shows) -> shows.any { it.onAir(System.currentTimeMillis()) } }
-                    message(if (count > 0) "Каналов с программой сейчас — " + count else "Нет свежей программы")
+                if (force && active && !adultSection && country == guideCountry()) {
+                    val count = guides[country]?.shows.orEmpty().count { (_, shows) -> shows.any { it.onAir(System.currentTimeMillis()) } }
+                    val feedback = if (count > 0) tr("Каналов с программой сейчас — ", "Channels with current listings — ") + count else tr("Нет свежей программы", "No current listings")
+                    if (!guideBusy) settingsState.guideFeedback = Labels.country(country) + " · " + feedback
+                    if (preferencesPanel?.isShowing != true) message(feedback)
                 }
+                preferencesPanel?.refreshGuide()
             }
         }
     }
@@ -709,16 +878,16 @@ class MainActivity : Activity() {
         }
         val targets = distinct + rest
         health.check(targets.take(36), force)
-        if (targets.isEmpty() && filters.onlineOnly && !health.running) message("Проверка завершена")
+        if (targets.isEmpty() && filters.onlineOnly && !health.running) message(tr("Проверка завершена", "Checks complete"))
     }
 
     private fun signalDialog() {
-        dialog = AlertDialog.Builder(this).setTitle("Проверка сигнала")
-            .setMessage("«Есть сигнал» означает, что для HLS получен фрагмент, для DASH — описание потока. «Проверено» — плеер уже показал кадр. Доступность может меняться.\n\n" +
-                "В безлимитной сети проверяем видимые каналы автоматически. За один запуск проверяем до 36 каналов с учётом фильтров.")
-            .setPositiveButton("Проверить ещё") { _, _ -> checkGroup(false) }
-            .setNeutralButton("Заново") { _, _ -> checkGroup(true) }
-            .setNegativeButton("Закрыть", null).show()
+        dialog = AlertDialog.Builder(this).setTitle(tr("Проверка сигнала", "Check signal"))
+            .setMessage(tr("«Есть сигнал» означает, что для HLS получен фрагмент, для DASH — описание потока. «Есть видео» — плеер показал кадр, «Стабильно» — источник выдержал 30 секунд просмотра. Доступность может меняться.\n\n", "Signal found means a media segment was received for HLS or a manifest for DASH. Video found means the player displayed a frame. Stable means 30 seconds played without stalls. Availability can change.\n\n") +
+                tr("В безлимитной сети проверяем видимые каналы автоматически. За один запуск проверяем до 36 каналов с учётом фильтров.", "On unmetered networks visible channels are checked automatically. Each manual check covers up to 36 matching channels."))
+            .setPositiveButton(tr("Проверить ещё", "Check more")) { _, _ -> checkGroup(false) }
+            .setNeutralButton(tr("Заново", "Recheck")) { _, _ -> checkGroup(true) }
+            .setNegativeButton(tr("Закрыть", "Close"), null).show()
     }
 
 
@@ -728,31 +897,33 @@ class MainActivity : Activity() {
     }
 
     private fun date(show: Show): String =
-        java.text.SimpleDateFormat("EEE, d MMM", java.util.Locale.forLanguageTag("ru")).format(java.util.Date(show.start)) + "   " + show.hours()
+        java.text.SimpleDateFormat("EEE, d MMM", Lang.locale).format(java.util.Date(show.start)) + "   " + show.hours()
 
     private fun openChannel(c: Channel, list: List<Channel>, show: Show?) {
         if (c.restricted || show == null || show.start <= System.currentTimeMillis()) {
             if (show != null && show.end <= System.currentTimeMillis()) { render(false); programmes(c) }
             else if (!c.restricted && health.signal(c) == Signal.FAILED && c.sources.size == 1) {
                 dialog = AlertDialog.Builder(this).setTitle(c.name)
-                    .setMessage("Единственный источник недавно не ответил. Можно попробовать ещё раз или найти каналы с сигналом в этом жанре.")
-                    .setPositiveButton("Повторить") { _, _ -> watch(c, list) }
-                    .setNeutralButton("Похожие") { _, _ -> related(c) }
-                    .setNegativeButton("Назад", null).show()
+                    .setMessage(tr("Единственный источник недавно не ответил. Можно попробовать ещё раз или найти каналы с сигналом в этом жанре.", "The only source recently failed. Try again or look for similar channels with a signal."))
+                    .setPositiveButton(tr("Повторить", "Retry")) { _, _ -> watch(c, list) }
+                    .setNeutralButton(tr("Похожие", "Similar")) { _, _ -> related(c) }
+                    .setNegativeButton(tr("Назад", "Back"), null).show()
             } else watch(c, list)
             return
         }
         val reminder = Reminder(c.id, c.name, show)
         val enabled = Reminder.pending(this).any { it.key == reminder.key }
-        val builder = AlertDialog.Builder(this).setTitle(show.title)
-            .setMessage(c.name + "\n" + date(show) + "\n\n" +
-                if (enabled) "Напоминание включено" else "Уведомим примерно за пять минут до начала.")
-            .setNegativeButton("Назад", null)
-            .setNeutralButton("В эфир") { _, _ -> watch(c, list) }
-            .setPositiveButton(if (enabled) "Удалить" else "Напомнить") { _, _ ->
+        val detail = listOfNotNull(show.title.takeIf { it != show.displayTitle },
+            show.translatedDescription.ifBlank { show.description }.takeIf { it.isNotBlank() }).joinToString("\n")
+        val builder = AlertDialog.Builder(this).setTitle(show.displayTitle)
+            .setMessage(c.name + "\n" + date(show) + "\n" + detail + "\n" +
+                if (enabled) tr("Напоминание включено", "Reminder set") else tr("Уведомим примерно за пять минут до начала.", "We’ll notify you about five minutes before the start."))
+            .setNegativeButton(tr("Назад", "Back"), null)
+            .setNeutralButton(tr("В эфир", "Watch live")) { _, _ -> watch(c, list) }
+            .setPositiveButton(if (enabled) tr("Удалить", "Delete") else tr("Напомнить", "Remind me")) { _, _ ->
                 if (enabled) {
                     reminder.set(this, false)
-                    message("Напоминание удалено")
+                    message(tr("Напоминание удалено", "Reminder removed"))
                 } else enableReminder(reminder)
             }
         if (show.poster.isNotEmpty()) {
@@ -775,13 +946,13 @@ class MainActivity : Activity() {
         val list = if (screen.full) playbackList else adapter.channels
         val alerts = Reminder.pending(this).filter { it.id == c.id }.map { it.show.start }.toSet()
         val items = shows.map { s ->
-            (if (s.onAir(now)) "Сейчас   " + s.hours() else date(s)) +
-                (if (s.start in alerts) "   • Напомнить" else "") + "\n" + s.title
+            (if (s.onAir(now)) tr("Сейчас   ", "Now   ") + s.hours() else date(s)) +
+                (if (s.start in alerts) tr("   • Напомнить", "   • Reminder") else "") + "\n" + s.displayTitle
         }
         val builder = AlertDialog.Builder(this).setTitle(c.name)
-            .setNegativeButton("Закрыть", null)
-            .setPositiveButton("В эфир") { _, _ -> watch(c, list) }
-        if (items.isEmpty()) builder.setMessage("Для канала пока нет программы на ближайшие сутки.")
+            .setNegativeButton(tr("Закрыть", "Close"), null)
+            .setPositiveButton(tr("В эфир", "Watch live")) { _, _ -> watch(c, list) }
+        if (items.isEmpty()) builder.setMessage(tr("Для канала пока нет программы на ближайшие сутки.", "No listings for this channel in the next 24 hours."))
         else builder.setItems(items.toTypedArray()) { _, i -> openChannel(c, list, shows[i]) }
         dialog = builder.show()
         val index = if (tab == 2 && guideTime > now) shows.indexOfFirst { it.onAir(guideTime) } else 0
@@ -791,10 +962,10 @@ class MainActivity : Activity() {
     private fun reminders() {
         val list = Reminder.pending(this).filter { byId[it.id]?.restricted == false }
         if (list.isEmpty()) {
-            message("Выберите будущую передачу в программе и нажмите «Напомнить»")
+            message(tr("Выберите будущую передачу в программе и нажмите «Напомнить»", "Choose an upcoming show in Guide and select Remind me"))
             return
         }
-        choose("Напоминания", list.map { it.show.title + "\n" + it.name + "  ·  " + date(it.show) }) { index ->
+        choose(tr("Напоминания", "Reminders"), list.map { it.show.title + "\n" + it.name + "  ·  " + date(it.show) }) { index ->
             val item = list[index]
             byId[item.id]?.let { openChannel(it, listOf(it), item.show) }
         }
@@ -808,9 +979,9 @@ class MainActivity : Activity() {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 342)
             return
         }
-        if (!Reminder.channel(this)) { message("Включите уведомления в настройках Android"); return }
+        if (!Reminder.channel(this)) { message(tr("Включите уведомления в настройках Android", "Enable notifications in Android settings")); return }
         item.set(this, true)
-        message("Напоминание добавлено")
+        message(tr("Напоминание добавлено", "Reminder added"))
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
@@ -819,7 +990,7 @@ class MainActivity : Activity() {
         val item = waiting ?: return
         waiting = null
         if (results.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) enableReminder(item)
-        else message("Без разрешения напоминание не сработает")
+        else message(tr("Без разрешения напоминание не сработает", "Permission is required for reminders"))
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -832,6 +1003,7 @@ class MainActivity : Activity() {
         val id = launchId ?: return
         if (!active || channels.isEmpty()) return
         launchId = null
+        preferencesPanel?.dismiss()
         intent.removeExtra("channel")
         if (adultSection) return
         val c = byId[id]?.takeUnless { it.restricted } ?: return
@@ -842,10 +1014,10 @@ class MainActivity : Activity() {
     private fun menu(c: Channel) {
         if (c.restricted) { watch(c, adapter.channels); return }
         val choices = linkedMapOf<String, () -> Unit>()
-        choices["Смотреть"] = { watch(c, adapter.channels) }
-        choices["Программа канала"] = { programmes(c) }
-        choices[if (c.id in favorites) "Убрать из избранного" else "В избранное"] = { toggleFavorite(c) }
-        choices["В подборку…"] = { collections(c) }
+        choices[tr("Смотреть", "Watch")] = { watch(c, adapter.channels) }
+        choices[tr("Программа канала", "Channel guide")] = { programmes(c) }
+        choices[if (c.id in favorites) tr("Убрать из избранного", "Remove from favourites") else tr("В избранное", "Add to favourites")] = { toggleFavorite(c) }
+        choices[tr("В подборку…", "Add to list…")] = { collections(c) }
         if (tab == 3 && mine != "history") {
             val name = mine.removePrefix("list:")
             val ids = if (mine.isEmpty()) (ordered + favorites).distinct().filter { it in favorites } else library.ids(name)
@@ -856,9 +1028,9 @@ class MainActivity : Activity() {
                 render(false)
                 grid.setSelection(adapter.channels.indexOfFirst { it.id == c.id }.coerceAtLeast(0))
             }
-            if (index > 0) choices["Переместить выше"] = { replace(orderedIds(ids, c.id, index - 1)) }
-            if (index >= 0 && index < ids.lastIndex) choices["Переместить ниже"] = { replace(orderedIds(ids, c.id, index + 1)) }
-            if (mine.isNotEmpty()) choices["Убрать из подборки"] = { replace(ids - c.id) }
+            if (index > 0) choices[tr("Переместить выше", "Move up")] = { replace(orderedIds(ids, c.id, index - 1)) }
+            if (index >= 0 && index < ids.lastIndex) choices[tr("Переместить ниже", "Move down")] = { replace(orderedIds(ids, c.id, index + 1)) }
+            if (mine.isNotEmpty()) choices[tr("Убрать из подборки", "Remove from list")] = { replace(ids - c.id) }
         }
         choose(c.name, choices.keys.toList()) { choices.values.elementAt(it).invoke() }
     }
@@ -874,7 +1046,7 @@ class MainActivity : Activity() {
             } else {
                 val remove = c.id in ids
                 library.save(name, if (remove) ids - c.id else ids + c.id)
-                message(if (remove) "Убрано из подборки «$name»" else "Добавлено в «$name»")
+                message(if (remove) tr("Убрано из подборки «$name»", "Removed from “$name”") else tr("Добавлено в «$name»", "Added to “$name”"))
             }
             render(c == null)
         }
@@ -882,21 +1054,21 @@ class MainActivity : Activity() {
             val ids = library.ids(name)
             (if (c != null && c.id in ids) "✓  " else "") + name + "   ·   " + ids.size
         }
-        choose(if (c == null) "Мои подборки" else "Добавить или убрать", listOf("＋  Новая подборка") + labels) { index ->
+        choose(if (c == null) tr("Мои подборки", "My lists") else tr("Добавить или убрать", "Add or remove"), listOf(tr("＋  Новая подборка", "＋  New list")) + labels) { index ->
             if (index > 0) select(names[index-1])
             else {
-                val field = input("Название подборки") {}.apply {
+                val field = input(tr("Название подборки", "List name")) {}.apply {
                     filters = arrayOf(android.text.InputFilter.LengthFilter(32))
                     imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI
                 }
-                val box = AlertDialog.Builder(this).setTitle("Новая подборка").setView(field)
-                    .setPositiveButton("Создать", null).setNegativeButton("Отмена", null).show()
+                val box = AlertDialog.Builder(this).setTitle(tr("Новая подборка", "New list")).setView(field)
+                    .setPositiveButton(tr("Создать", "Create"), null).setNegativeButton(tr("Отмена", "Cancel"), null).show()
                 dialog = box
                 val ok = box.getButton(AlertDialog.BUTTON_POSITIVE)
                 ok.setOnClickListener {
                     val value = field.text.toString().trim()
-                    if (value.isBlank()) field.error = "Введите название"
-                    else if (names.any { it.equals(value, true) }) field.error = "Такая подборка уже есть"
+                    if (value.isBlank()) field.error = tr("Введите название", "Enter a name")
+                    else if (names.any { it.equals(value, true) }) field.error = tr("Такая подборка уже есть", "This list already exists")
                     else { box.dismiss(); select(value) }
                 }
                 field.setOnEditorActionListener { _, _, _ -> ok.performClick(); true }
@@ -907,8 +1079,8 @@ class MainActivity : Activity() {
 
     private fun deleteList() {
         val name = mine.removePrefix("list:")
-        dialog = AlertDialog.Builder(this).setTitle("Удалить подборку «$name»?")
-            .setNegativeButton("Нет", null).setPositiveButton("Удалить") { _, _ ->
+        dialog = AlertDialog.Builder(this).setTitle(tr("Удалить подборку «$name»?", "Delete “$name”?"))
+            .setNegativeButton(tr("Нет", "No"), null).setPositiveButton(tr("Удалить", "Delete")) { _, _ ->
                 library.delete(name)
                 mine = ""
                 render()
@@ -945,7 +1117,7 @@ class MainActivity : Activity() {
         if (!c.restricted) open() else {
             if (screen.visible) backToGrid()
             val hash = prefs.getString("hash", null) ?: return
-            enterPin(null, hash, "Открыть канал 18+") { open() }
+            enterPin(null, hash, tr("Открыть канал 18+", "Open 18+ channel")) { open() }
         }
     }
 
@@ -956,6 +1128,7 @@ class MainActivity : Activity() {
     }
 
     private fun related(c: Channel) {
+        if (tour != null) { backToGrid(); return }
         if (screen.visible) backToGrid()
         if (searching) hideSearch()
         filters = Filters(country = c.country, genres = c.genres.toSet(), onlineOnly = true)
@@ -963,13 +1136,52 @@ class MainActivity : Activity() {
         checkGroup(false)
     }
 
+    private fun startTour() {
+        if (adultSection || tab != 1 || channels.isEmpty()) return
+        if (screen.mini) backToGrid()
+        tourPosition = if (grid.selectedItemPosition >= 0) grid.selectedItemPosition else grid.firstVisiblePosition
+        tourOffset = (grid.selectedView ?: grid.getChildAt(0))?.top ?: 0
+        tourSkips = 0
+        val trip = screen.player.journey
+        val visited = trip.countries
+        tour = WorldTour(if (trip.unseen) channels.filter { it.country !in visited } else channels)
+        nextCountry()
+    }
+
+    private fun nextCountry() {
+        val trip = screen.player.journey
+        if (trip.unseen && tour != null) {
+            val visited = trip.countries
+            if (screen.player.channel?.country in visited) tour = WorldTour(channels.filter { it.country !in visited })
+        }
+        val pick = tour?.draw(health::signal)
+        if (pick == null) {
+            message(tr("Пока нет доступных эфиров", "No streams available right now"))
+            if (screen.visible) backToGrid() else tour = null
+            return
+        }
+        screen.touring = true
+        watch(pick, listOf(pick))
+    }
+
+    private fun skipFailedTour(): Boolean {
+        if (tour == null || !active || screen.player.manualIndex != null || tourSkips >= 2) return false
+        tourSkips++
+        val current = screen.player.channel
+        main.post {
+            if (tour != null && active && screen.full && current === screen.player.channel) nextCountry()
+        }
+        return true
+    }
+
     private fun zap(direction: Int) {
+        if (tour != null) { tourSkips = 0; nextCountry(); return }
         val list = if (filters.onlineOnly && !adultSection && tab == 1 && !searching && subset == null &&
             playbackList.size < 2) {
             (playbackList + scope(filters).filter(::good)).distinctBy { it.id }
         } else playbackList
         if (list.size < 2) {
-            message("В этом списке один канал")
+            message(tr("В этом списке один канал", "Only one channel in this list"))
             return
         }
         val current = list.indexOfFirst { it.id == screen.player.channel?.id }
@@ -979,11 +1191,19 @@ class MainActivity : Activity() {
     private fun backToGrid() {
         val id = screen.player.channel?.id
         val mini = screen.mini
+        val wasTour = tour != null
+        tour = null
+        screen.touring = false
         screen.hide()
         home.appear(true)
         reserveMini()
         pending?.let { channels = it; byId = it.associateBy { c -> c.id }; pending = null }
         render(false)
+        if (wasTour) {
+            if (adapter.count > 0) grid.setSelectionFromTop(tourPosition.coerceIn(0,adapter.count - 1),tourOffset)
+            if (active && tv) options.findViewWithTag<View>("tour")?.requestFocus()
+            return
+        }
         if (active && (!mini || tv)) {
             focusContent()
             if (tab != 0 && !mini) grid.setSelection(adapter.channels.indexOfFirst { it.id == id }.coerceAtLeast(0))
@@ -1030,79 +1250,267 @@ class MainActivity : Activity() {
     }
 
     private fun choose(label: String, entries: List<String>, current: Int = -1, select: (Int) -> Unit) {
-        val builder = AlertDialog.Builder(this).setTitle(label).setNegativeButton("Отмена", null)
+        val builder = AlertDialog.Builder(this).setTitle(label).setNegativeButton(tr("Отмена", "Cancel"), null)
         if (current >= 0) builder.setSingleChoiceItems(entries.toTypedArray(), current) { d, i ->
             d.dismiss()
             select(i)
         } else builder.setItems(entries.toTypedArray()) { _, i -> select(i) }
-        dialog = builder.show()
+        dialog = builder.show().also { prompt ->
+            if (tv && current in entries.indices) prompt.listView.post {
+                if (prompt.isShowing) prompt.listView.setSelection(current)
+            }
+        }
     }
 
-    private fun settings() {
-        var taps = 0
-        val entries = arrayOf("Качество видео", if (refreshing) "Обновление…" else "Обновить каталог",
-            "Проверить сигнал", "Обновить программу", "Управление и источники",
-            "Эфирно ${BuildConfig.VERSION_NAME}   ·   Сборка ${BuildConfig.VERSION_CODE}")
-        val options = line(true).apply { padding(12, 0) }
-        val picker = AlertDialog.Builder(this).setTitle("Настройки").setNegativeButton("Закрыть", null)
-            .setView(ScrollView(this).apply { addView(options) }).create()
-        fun select(pos: Int) {
-            if (pos == 5) {
-                taps++
-                if (taps < 5) return
-            }
-            picker.dismiss()
-            when (pos) {
-                0 -> quality()
-                1 -> refresh(true)
-                2 -> signalDialog()
-                3 -> loadGuide(true)
-                4 -> dialog = AlertDialog.Builder(this).setTitle("Эфирно  ·  ${BuildConfig.VERSION_NAME}")
-                    .setMessage("OK — открыть канал. Удерживайте OK, чтобы открыть меню канала. " +
-                        "В плеере стрелки вверх и вниз переключают каналы при скрытой панели. OK показывает кнопки.\n\n" +
-                        "Поиск по каналам и передачам на ближайшие сутки. В «Программе» выберите время и канал, чтобы включить напоминание. Смахните видео влево или вправо для смены канала.\n\nИсточники — iptv-org, Free-TV, Nexonic, EPG.today и Open-EPG. Доступность, качество и реклама в эфире зависят от вещателя. " +
-                        "Часть каналов работает только в отдельных странах или по расписанию.")
-                    .setPositiveButton("Закрыть", null).show()
-                5 -> parental()
+    private fun remote() {
+        val keys = listOf(KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT)
+        val arrows = listOf("↑","↓","←","→")
+        val entries = keys.mapIndexed { i, key -> arrows[i] + "    " + screen.remoteAction(key).title }
+        choose(tr("Пульт · панель скрыта", "Remote · controls hidden"),entries + tr("Сбросить","Reset")) { i ->
+            if (i == keys.size) {
+                val edit = prefs.edit()
+                keys.forEach { edit.remove("arrow.$it") }
+                edit.apply()
+                remote()
+            } else {
+                val key = keys[i]
+                val actions = ArrowAction.values()
+                choose(arrows[i], actions.map { it.title },screen.remoteAction(key).ordinal) {
+                    prefs.edit().putString("arrow.$key",actions[it].name).apply()
+                    remote()
+                }
             }
         }
-        entries.forEachIndexed { index, label ->
-            val option = action(label) { select(index) }.apply {
-                gravity = Gravity.CENTER_VERTICAL
-                background = states(0, 12)
-                textSize = if (index == 5) 14f else 16f
-                if (index == 5) setTextColor(muted)
-                val symbol = getDrawable(listOf(R.drawable.ic_signal, R.drawable.ic_tune,
-                    R.drawable.ic_signal, R.drawable.ic_search, R.drawable.ic_globe, R.drawable.ic_owl)[index])!!.mutate()
-                symbol.setTint(if (index == 5) muted else mint)
-                symbol.setBounds(0, 0, dp(20), dp(20))
-                setCompoundDrawables(symbol, null, null, null)
-                compoundDrawablePadding = dp(14)
+    }
+
+    private fun language() {
+        val codes = listOf("", "ru", "en")
+        val current = codes.indexOf(prefs.getString("language",""))
+        choose("Язык · Language", listOf(tr("Как в системе","System default"),"Русский","English"),current) {
+            if (it != current) {
+                prefs.edit().putString("language",codes[it]).apply()
+                recreate()
             }
-            options.place(option, MATCH, dp(50))
         }
-        dialog = picker
-        picker.show()
-        options.getChildAt(0).requestFocus()
+    }
+
+    private fun captions() {
+        val cc = screen.player.captions
+        val tracks = cc.available()
+        val codes = listOf("", "ru","en","uk","de","fr","es","it","tr","pt","pl","ar","zh","ja","ko","hi")
+        fun name(code: String, blank: String) = if (code.isBlank()) blank else
+            java.util.Locale.forLanguageTag(code).getDisplayLanguage(Lang.locale).replaceFirstChar { it.titlecase(Lang.locale) }
+        val off = tr("Выключено","Off")
+        val auto = tr("Автоматически","Automatic")
+        val language = tr("Язык дорожки","Track language")
+        val translate = tr("Перевод на устройстве","On-device translation")
+        val menu = mutableListOf(tr("Показывать при наличии","Show when available") + " · " +
+            if (cc.isEnabled) tr("Да","Yes") else tr("Нет","No"),tr("Оформление субтитров","Subtitle appearance"),
+            language + " · " + name(cc.preferred,auto))
+        menu += translate + " · " + name(cc.target,off)
+        val title = when {
+            cc.speaking -> tr("Голосовые субтитры","Voice captions")
+            !screen.visible -> tr("Субтитры","Subtitles")
+            tracks.isEmpty() -> tr("Субтитры · нет дорожек","Subtitles · no tracks")
+            !cc.hasSignal -> tr("Дорожка есть · ждём текст","Track found · waiting for text")
+            else -> tr("Субтитры · в эфире","Live subtitles")
+        }
+        menu += tr("Настроить распознавание","Speech settings")
+        val labels = tracks.map { (if (it.selected && cc.isEnabled) "✓  " else "") + it.label }
+        choose(title,menu + labels) { pos ->
+            when {
+                pos == 0 -> {
+                    cc.select(!cc.isEnabled)
+                    message(if (cc.isEnabled) tr("Субтитры появятся, когда канал передаст текст",
+                        "Subtitles will appear when the channel sends captions") else tr("Субтитры выключены","Subtitles off"))
+                }
+                pos == 1 -> dialog = captionAppearance(cc,homePage.captionBackdrop(),tv)
+                pos == 2 -> choose(language, codes.map { name(it,auto) }, codes.indexOf(cc.preferred)) { cc.preference(codes[it]) }
+                pos == menu.lastIndex -> settings(2)
+                pos < menu.size -> choose(translate,codes.map { name(it,off) },codes.indexOf(cc.target)) { cc.translateTo(codes[it]) }
+                else -> cc.select(true, tracks[pos - menu.size])
+            }
+        }
+    }
+
+    private val settingsState = SettingsActivityState()
+    private val releaseWorker = Executors.newSingleThreadExecutor()
+
+    private fun openWeb(url: String) {
+        try {
+            startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        } catch (_: Exception) {
+            dialog = AlertDialog.Builder(this).setTitle("GitHub").setMessage(url)
+                .setPositiveButton("OK",null).show()
+        }
+    }
+
+    private fun checkVersion(manual: Boolean) {
+        if (settingsState.update != null) return
+        if (!manual && (!prefs.getBoolean("checkUpdates",true) ||
+            System.currentTimeMillis() - prefs.getLong("lastCheck",0L) in 0L until 86400000L)) return
+        settingsState.feedback = ""
+        settingsState.update = TransferStatus(tr("Проверяем GitHub…","Checking GitHub…"))
+        preferencesPanel?.refreshUpdates()
+        releaseWorker.execute {
+            val result = runCatching { Updates.checkLatest() }.getOrNull()
+            main.post {
+                if (isDestroyed) return@post
+                settingsState.update = null
+                if (result != null) {
+                    settingsState.release = result.takeIf { Updates.newer(it.tag,BuildConfig.VERSION_NAME) }
+                    val keep = settingsState.release
+                    prefs.edit().putLong("lastCheck",System.currentTimeMillis())
+                        .putString("update.tag",keep?.tag).putString("update.sha",keep?.sha).apply()
+                    releaseWorker.execute { Updates.clean(applicationContext,keep) }
+                }
+                val status = when {
+                    result == null -> tr("Не удалось проверить GitHub","Could not check GitHub")
+                    settingsState.release != null -> tr("Доступна версия ","Update available · ") + result.tag
+                    else -> tr("Новых версий нет","Up to date")
+                }
+                settingsState.feedback = status
+                preferencesPanel?.refreshUpdates()
+                if (active && !adultSection && result != null && settingsState.release != null &&
+                    preferencesPanel?.isShowing != true)
+                    message(status + tr(" · Настройки → Об Эфирно"," · Settings → About Efirno"))
+            }
+        }
+    }
+
+    private fun downloadApk(release: Release) {
+        if (settingsState.update != null) return
+        settingsState.feedback = ""
+        settingsState.preparingApk = true
+        settingsState.update = TransferStatus(if (Updates.apk(this,release).isFile)
+            tr("Проверяем APK…","Checking APK…") else tr("Скачиваем APK…","Downloading APK…"))
+        preferencesPanel?.refreshUpdates()
+        releaseWorker.execute {
+            val result = runCatching {
+                Updates.prepare(applicationContext,release) { progress ->
+                    main.post {
+                        settingsState.update = progress
+                        preferencesPanel?.redrawProgress()
+                    }
+                }
+            }
+            main.post {
+                if (isDestroyed) return@post
+                settingsState.update = null
+                settingsState.preparingApk = false
+                val installer = result.getOrNull()
+                settingsState.feedback = if (installer != null) tr("APK проверен и готов к установке","APK verified and ready")
+                    else tr("Не удалось обновить · ","Update failed · ") + transferReason(result.exceptionOrNull()!!)
+                preferencesPanel?.refreshUpdates()
+                // If the user left this page, wait for a fresh tap before opening Android UI.
+                if (active && !adultSection && preferencesPanel?.showingUpdates == true && installer != null) {
+                    launchInstaller(installer)
+                } else if (active && preferencesPanel?.isShowing != true) message(settingsState.feedback)
+            }
+        }
+    }
+
+    private fun launchInstaller(installer: android.content.Intent) {
+        if (android.os.Build.VERSION.SDK_INT >= 26 && !Updates.canInstall(this)) {
+            val permission = android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                android.net.Uri.parse("package:$packageName"))
+            // Some TVs only expose the settings link through the installer itself.
+            if (runCatching { startActivityForResult(permission,343) }.isSuccess) return
+        }
+        try {
+            startActivityForResult(installer,344)
+        } catch (_: Exception) {
+            settingsState.feedback = tr("Android не открыл установщик. Проверьте разрешение на установку для Эфирно.",
+                "Android could not open the installer. Check install permission for Efirno.")
+            preferencesPanel?.refreshUpdates()
+        }
+    }
+
+    private fun settings(page: Int = -1) {
+        if (preferencesPanel?.isShowing == true && page >= 0) {
+            preferencesPanel?.openPage(page)
+            return
+        }
+        preferencesPanel?.dismiss()
+        val sheet = SettingsPanel(this,tv,screen.player,translation,guideCountry(),::openSetting,settingsState,::pickSpeechZip) {
+            if (translation.target.isNotEmpty()) translateGuide()
+            if (screen.player.captions.target.isNotEmpty() && screen.visible) screen.player.captions.refreshVoice()
+        }
+        preferencesPanel = sheet
+        sheet.show()
+        if (page >= 0) sheet.openPage(page)
+    }
+
+    private fun openSetting(option: Option) {
+        val cc = screen.player.captions
+        when(option) {
+            Option.QUALITY -> quality()
+            Option.CATALOG -> refresh(true)
+            Option.SIGNAL -> signalDialog()
+            Option.GUIDE -> loadGuide(true)
+            Option.REMOTE -> remote()
+            Option.CAPTIONS -> captions()
+            Option.LANGUAGE -> language()
+            Option.UPDATES -> checkVersion(true)
+            Option.DOWNLOAD -> settingsState.release?.let(::downloadApk)
+            Option.RELEASES -> openWeb(Updates.HOME + "/releases")
+            Option.GITHUB -> openWeb(Updates.HOME)
+            Option.VERSION -> parental()
+            Option.LOOK -> dialog = captionAppearance(cc,homePage.captionBackdrop(),tv)
+            Option.DIAGNOSE -> dialog = AlertDialog.Builder(this)
+                .setTitle(tr("Диагностика эфира","Stream diagnostics")).setMessage(screen.player.diagnostics())
+                .setPositiveButton("OK",null).show()
+            Option.GUIDE_FROM,Option.GUIDE_TO,Option.CC_TO -> {
+                val country = guideCountry()
+                val from = option == Option.GUIDE_FROM
+                val caption = option == Option.CC_TO
+                val key = if (from) "guide.from.$country" else "guide.to"
+                val current = if (caption) cc.target else prefs.getString(key,"")
+                val codes = listOf("") + Languages.codes
+                val labels = codes.map { code ->
+                    if (code.isBlank()) {
+                        if (from) tr("Авто","Auto") + " · " + languageName(listingLanguage(country)) else tr("Выключено","Off")
+                    } else languageName(code) + if (code in Languages.shared.installed) "  ✓" else ""
+                }
+                choose(if (from) tr("Язык программы","Guide language") else tr("Язык перевода","Translation language"),
+                    labels,codes.indexOf(current)) { i ->
+                    if (caption) cc.translateTo(codes[i]) else {
+                        prefs.edit().putString(key,codes[i]).apply()
+                        translateGuide()
+                        if (!screen.full) render(false)
+                    }
+                }
+            }
+            Option.HELP -> dialog = AlertDialog.Builder(this).setTitle(tr("Эфирно  ·  ${BuildConfig.VERSION_NAME}", "Efirno  ·  ${BuildConfig.VERSION_NAME}"))
+                    .setMessage(tr("OK — открыть канал. Удерживайте OK, чтобы открыть меню канала. ", "Press OK to watch, hold OK for the channel menu. ") +
+                        tr("Настройте стрелки в разделе «Пульт». OK показывает кнопки. CC появится с первой репликой. Нажмите для включения, удерживайте для настройки.\n\n", "Use the Remote menu to set arrow keys. Press OK to show controls. CC appears with the first caption. Press to toggle, hold for settings.\n\n") +
+                        tr("Поиск по каналам и передачам на ближайшие сутки. В «Программе» выберите время и канал, чтобы включить напоминание. Смахните видео влево или вправо для смены канала.\n\nИсточники — iptv-org, Free-TV, Nexonic, FreeCastHub, Kodinerds, EPG.today, EPGX, Open-EPG, EPGShare и Wanwei. Доступность, качество и реклама в эфире зависят от вещателя. ", "Search channels and programmes for the next 24 hours. Choose a time and channel in Guide to set a reminder. Swipe to change channels.\n\nSources include iptv-org, Free-TV, Nexonic, FreeCastHub, Kodinerds, EPG.today, EPGX, Open-EPG, EPGShare and Wanwei. Quality and advertising depend on the broadcaster. ") +
+                        tr("Часть каналов работает только в отдельных странах или по расписанию.", "Some channels have location or schedule restrictions."))
+                    .setPositiveButton(tr("Закрыть", "Close"), null).show()
+        }
     }
 
     private fun quality() {
         val caps = listOf(0, 1080, 720, 480)
-        choose("Качество видео", listOf("Авто · по скорости сети", "До 1080p", "До 720p", "До 480p"),
+        choose(tr("Качество видео", "Video quality"), listOf(tr("Авто · по скорости сети", "Auto · based on bandwidth"), tr("До 1080p", "Up to 1080p"), tr("До 720p", "Up to 720p"), tr("До 480p", "Up to 480p")),
             caps.indexOf(screen.player.limit)) {
-            screen.player.limit = caps[it]
-            prefs.edit().putInt("limit", caps[it]).apply()
+            screen.player.setQuality(caps[it])
             screen.updateButtons()
         }
     }
 
     private fun chooseSource() {
         val c = screen.player.channel ?: return
-        choose("Источник эфира", c.sources.map {
-            it.quality + "  ·  " + URI(it.url).host + (if (it.geo) "  ·  Гео" else "") +
-                (if (it.intermittent) "  ·  По расписанию" else "")
-        }, screen.player.index) { index ->
-            if (screen.visible && (!c.restricted || adultSection)) screen.play(c, c.id in favorites, index)
+        val automatic = tr("Автоматически", "Automatic") + "  ·  " + (screen.player.index + 1)
+        val diagnose = tr("Диагностика эфира","Stream diagnostics")
+        choose(tr("Источник эфира", "Stream source"), listOf(automatic) + c.sources.map {
+            it.quality + "  ·  " + URI(it.url).host + (if (it.geo) tr("  ·  Гео", "  ·  Geo") else "") +
+                (if (it.intermittent) tr("  ·  По расписанию", "  ·  Scheduled") else "")
+        } + diagnose, screen.player.manualIndex?.plus(1) ?: 0) { index ->
+            if (index > c.sources.size) { openSetting(Option.DIAGNOSE); return@choose }
+            if (screen.visible && screen.player.channel == c && (!c.restricted || adultSection))
+                screen.play(c, c.id in favorites, (index - 1).takeIf { it >= 0 })
         }
     }
 
@@ -1111,19 +1519,19 @@ class MainActivity : Activity() {
     private fun parental() {
         val saved = prefs.getString("hash", null)
         if (saved == null) {
-            dialog = AlertDialog.Builder(this).setTitle("Доступ для взрослых")
-                .setMessage("Только для совершеннолетних. Задайте PIN из 4–8 цифр. Код потребуется перед каждым открытием канала 18+.")
-                .setNegativeButton("Отмена", null)
-                .setPositiveButton("Задать PIN") { _, _ ->
+            dialog = AlertDialog.Builder(this).setTitle(tr("Доступ для взрослых", "Adult access"))
+                .setMessage(tr("Только для совершеннолетних. Задайте PIN из 4–8 цифр. Код потребуется перед каждым открытием канала 18+.", "Adults only. Set a 4–8 digit PIN. Each 18+ channel requires a PIN to play."))
+                .setNegativeButton(tr("Отмена", "Cancel"), null)
+                .setPositiveButton(tr("Задать PIN", "Set PIN")) { _, _ ->
                     enterPin(null, null) { parental() }
                 }.show()
             return
         }
-        choose("Доступ для взрослых", listOf(
-            if (adultSection) "Закрыть раздел 18+" else "Открыть каналы 18+", "Изменить PIN")) {
+        choose(tr("Доступ для взрослых", "Adult access"), listOf(
+            if (adultSection) tr("Закрыть раздел 18+", "Lock 18+ section") else tr("Открыть каналы 18+", "Open 18+ channels"), tr("Изменить PIN", "Change PIN"))) {
             if (it == 1) {
-                enterPin(null, saved, "Текущий PIN") {
-                    enterPin(null, null) { message("PIN изменён") }
+                enterPin(null, saved, tr("Текущий PIN", "Current PIN")) {
+                    enterPin(null, null) { message(tr("PIN изменён", "PIN changed")) }
                 }
             } else if (adultSection) relock() else {
                 window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -1141,7 +1549,7 @@ class MainActivity : Activity() {
 
     private fun enterPin(first: String?, saved: String?, reason: String = "", success: () -> Unit) {
         if (prefs.getLong("blocked", 0) > System.currentTimeMillis()) {
-            message("Попробуйте снова через минуту")
+            message(tr("Попробуйте снова через минуту", "Try again in one minute"))
             return
         }
         val field = EditText(this).apply {
@@ -1153,11 +1561,11 @@ class MainActivity : Activity() {
         }
         val label = when {
             saved != null -> reason + " · PIN"
-            first != null -> "Повторите PIN"
-            else -> "Новый PIN · 4–8 цифр"
+            first != null -> tr("Повторите PIN", "Repeat PIN")
+            else -> tr("Новый PIN · 4–8 цифр", "New PIN · 4–8 digits")
         }
         val prompt = AlertDialog.Builder(this).setTitle(label).setView(field)
-            .setNegativeButton("Отмена", null).setPositiveButton("Далее", null).create()
+            .setNegativeButton(tr("Отмена", "Cancel"), null).setPositiveButton(tr("Далее", "Next"), null).create()
         prompt.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         prompt.show()
         dialog = prompt
@@ -1166,13 +1574,13 @@ class MainActivity : Activity() {
         ok.setOnClickListener {
             if (!ok.isEnabled) return@setOnClickListener
             val pin = field.text.toString()
-            if (!Pin.valid(pin)) { field.error = "Нужно 4–8 цифр"; return@setOnClickListener }
+            if (!Pin.valid(pin)) { field.error = tr("Нужно 4–8 цифр", "Enter 4–8 digits"); return@setOnClickListener }
             if (saved == null && first == null) {
                 prompt.dismiss()
                 enterPin(pin, null, success = success)
                 return@setOnClickListener
             }
-            if (first != null && pin != first) { field.error = "PIN не совпадает"; return@setOnClickListener }
+            if (first != null && pin != first) { field.error = tr("PIN не совпадает", "PINs do not match"); return@setOnClickListener }
             ok.isEnabled = false
             val token = session
             Thread {
@@ -1189,7 +1597,7 @@ class MainActivity : Activity() {
                         val edit = prefs.edit().putInt("tries", tries % 5)
                         if (tries >= 5) edit.putLong("blocked", System.currentTimeMillis() + 60000L)
                         edit.apply()
-                        message("Неверный PIN")
+                        message(tr("Неверный PIN", "Wrong PIN"))
                     }
                 }
             }.start()
@@ -1211,6 +1619,8 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart()
         active = true
+        translation.inBackground = false
+        checkVersion(false)
         launchChannel()
         main.postDelayed(tick, 30000L)
         if (channels.isNotEmpty()) { render(false); queueChecks() }
@@ -1218,9 +1628,11 @@ class MainActivity : Activity() {
     }
     override fun onStop() {
         active = false
+        translation.inBackground = true
         main.removeCallbacks(tick)
         main.removeCallbacks(checkVisible)
         session++
+        preferencesPanel?.dismiss()
         dialog?.dismiss()
         if (screen.visible) backToGrid()
         relock()
@@ -1231,8 +1643,11 @@ class MainActivity : Activity() {
         main.removeCallbacksAndMessages(null)
         worker.shutdownNow()
         epgWorker.shutdownNow()
+        releaseWorker.shutdownNow()
         logos.close()
         health.close()
+        Languages.shared.ready = null
+        translation.close()
         screen.player.close()
         super.onDestroy()
     }

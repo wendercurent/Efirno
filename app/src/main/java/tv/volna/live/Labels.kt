@@ -9,7 +9,13 @@ object Labels {
         Locale.Builder().setRegion(it).build().getDisplayCountry(language)
     }
 
-    fun country(code: String): String = if (code == "UK") "Великобритания" else countries[code] ?: code
+    private val englishCountries by lazy { Locale.getISOCountries().associateWith {
+        Locale.Builder().setRegion(it).build().getDisplayCountry(Locale.ENGLISH)
+    } }
+    fun country(code: String): String = if (!Lang.english) russianCountry(code)
+        else englishCountries[if(code=="UK") "GB" else code] ?: code
+
+    fun russianCountry(code: String): String = if (code == "UK") "Великобритания" else countries[code] ?: code
 
     val categories = mapOf(
         "auto" to "Авто", "animation" to "Анимация", "business" to "Бизнес",
@@ -24,7 +30,100 @@ object Labels {
         "shop" to "Телемагазины", "sports" to "Спорт", "travel" to "Путешествия",
         "weather" to "Погода", "woman" to "Женские", "xxx" to "18+", "other" to "Разное"
     )
-    fun category(id: String) = categories[id] ?: id
+    private val englishCategories = mapOf("auto" to "Cars", "classic" to "Classics",
+        "kids" to "Kids", "xxx" to "18+", "woman" to "Women", "relax" to "Relaxation")
+    fun category(id: String) = if (Lang.english) englishCategories[id] ?: id.replaceFirstChar { it.uppercase() }
+        else categories[id] ?: id
+
+    private val areas = mapOf(
+        "Адыгея" to "Adygea",
+        "Республика Алтай" to "Altai Republic",
+        "Алтайский край" to "Altai Krai",
+        "Амурская область" to "Amur Region",
+        "Архангельская область" to "Arkhangelsk Region",
+        "Астраханская область" to "Astrakhan Region",
+        "Башкортостан" to "Bashkortostan",
+        "Белгородская область" to "Belgorod Region",
+        "Брянская область" to "Bryansk Region",
+        "Бурятия" to "Buryatia",
+        "Чечня" to "Chechnya",
+        "Челябинская область" to "Chelyabinsk Region",
+        "Чукотка" to "Chukotka",
+        "Чувашия" to "Chuvashia",
+        "Дагестан" to "Dagestan",
+        "Ингушетия" to "Ingushetia",
+        "Иркутская область" to "Irkutsk Region",
+        "Ивановская область" to "Ivanovo Region",
+        "Камчатский край" to "Kamchatka",
+        "Кабардино-Балкария" to "Kabardino-Balkaria",
+        "Карачаево-Черкесия" to "Karachay-Cherkessia",
+        "Краснодарский край" to "Krasnodar Krai",
+        "Кемеровская область" to "Kemerovo Region",
+        "Калининградская область" to "Kaliningrad Region",
+        "Курганская область" to "Kurgan Region",
+        "Хабаровский край" to "Khabarovsk Krai",
+        "Ханты-Мансийский АО" to "Khanty-Mansi",
+        "Кировская область" to "Kirov Region",
+        "Хакасия" to "Khakassia",
+        "Калмыкия" to "Kalmykia",
+        "Калужская область" to "Kaluga Region",
+        "Коми" to "Komi",
+        "Костромская область" to "Kostroma Region",
+        "Карелия" to "Karelia",
+        "Курская область" to "Kursk Region",
+        "Красноярский край" to "Krasnoyarsk Krai",
+        "Ленинградская область" to "Leningrad Region",
+        "Липецкая область" to "Lipetsk Region",
+        "Магаданская область" to "Magadan Region",
+        "Марий Эл" to "Mari El",
+        "Мордовия" to "Mordovia",
+        "Московская область" to "Moscow Region",
+        "Москва" to "Moscow",
+        "Мурманская область" to "Murmansk Region",
+        "Ненецкий АО" to "Nenets",
+        "Новгородская область" to "Novgorod Region",
+        "Нижегородская область" to "Nizhny Novgorod Region",
+        "Новосибирская область" to "Novosibirsk Region",
+        "Омская область" to "Omsk Region",
+        "Оренбургская область" to "Orenburg Region",
+        "Орловская область" to "Oryol Region",
+        "Пермский край" to "Perm Krai",
+        "Пензенская область" to "Penza Region",
+        "Приморский край" to "Primorsky Krai",
+        "Псковская область" to "Pskov Region",
+        "Ростовская область" to "Rostov Region",
+        "Рязанская область" to "Ryazan Region",
+        "Якутия" to "Yakutia",
+        "Сахалинская область" to "Sakhalin Region",
+        "Самарская область" to "Samara Region",
+        "Саратовская область" to "Saratov Region",
+        "Северная Осетия" to "North Ossetia",
+        "Смоленская область" to "Smolensk Region",
+        "Санкт-Петербург" to "St Petersburg",
+        "Ставропольский край" to "Stavropol Krai",
+        "Свердловская область" to "Sverdlovsk Region",
+        "Татарстан" to "Tatarstan",
+        "Тамбовская область" to "Tambov Region",
+        "Томская область" to "Tomsk Region",
+        "Тульская область" to "Tula Region",
+        "Тверская область" to "Tver Region",
+        "Тыва" to "Tuva",
+        "Тюменская область" to "Tyumen Region",
+        "Удмуртия" to "Udmurtia",
+        "Ульяновская область" to "Ulyanovsk Region",
+        "Волгоградская область" to "Volgograd Region",
+        "Владимирская область" to "Vladimir Region",
+        "Вологодская область" to "Vologda Region",
+        "Воронежская область" to "Voronezh Region",
+        "Ямало-Ненецкий АО" to "Yamalo-Nenets",
+        "Ярославская область" to "Yaroslavl Region",
+        "Еврейская АО" to "Jewish Autonomous Region",
+        "Забайкальский край" to "Zabaykalsky Krai",
+        "Калининград" to "Kaliningrad", "Самара" to "Samara", "Екатеринбург" to "Yekaterinburg",
+        "Омск" to "Omsk", "Новосибирск" to "Novosibirsk", "Иркутск" to "Irkutsk", "Якутск" to "Yakutsk",
+        "Владивосток" to "Vladivostok", "Магадан" to "Magadan", "Камчатка" to "Kamchatka"
+    )
+    fun area(value: String) = if (Lang.english) areas[value] ?: value else value
 
     private val russian = mapOf(
         "AD" to "Адыгея", "AL" to "Республика Алтай", "ALT" to "Алтайский край",
@@ -86,9 +185,9 @@ object Labels {
         if (country != "RU") return id
         val shift = (id.removePrefix("UTC").toIntOrNull() ?: return id) - 3
         return when {
-            shift > 0 -> "МСК+" + shift
-            shift < 0 -> "МСК" + shift
-            else -> "МСК"
+            shift > 0 -> tr("МСК+","MSK+") + shift
+            shift < 0 -> tr("МСК","MSK") + shift
+            else -> tr("МСК","MSK")
         }
     }
 }

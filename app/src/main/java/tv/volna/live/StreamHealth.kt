@@ -173,7 +173,7 @@ class StreamHealth(private val change: () -> Unit) {
                     if (signal(s) == Signal.VIDEO && !force) break
                     val prev = cache[s.url]
                     val ok = runCatching { ManifestProbe.responds(s) }.getOrDefault(false)
-                    if (ticket == batch && !(ok && prev?.status == Signal.VIDEO && signal(s) == Signal.VIDEO)) {
+                    if (ticket == batch && signal(s) != Signal.VIDEO) {
                         val result = Result(if (ok) Signal.RESPONDS else Signal.FAILED)
                         if (prev == null) cache.putIfAbsent(s.url, result) else cache.replace(s.url, prev, result)
                     }

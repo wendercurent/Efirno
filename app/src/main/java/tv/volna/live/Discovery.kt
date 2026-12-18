@@ -30,7 +30,7 @@ object Geography {
     fun countryKey(code: String): String {
         val iso = if (code == "UK") "GB" else code
         val english = runCatching { Locale.Builder().setRegion(iso).build().getDisplayCountry(Locale.ENGLISH) }.getOrDefault("")
-        return key(Labels.country(code), code + " " + iso + " " + english + when(code) {
+        return key(Labels.country(code) + " " + Labels.russianCountry(code), code + " " + iso + " " + english + when(code) {
             "RU" -> " РФ Россия Russia"
             "US" -> " США Америка USA"
             "UK", "GB" -> " Англия Британия"
@@ -45,7 +45,7 @@ object Geography {
         val utc = zone.removePrefix("UTC")
         val city = if (country == "RU") examples[utc.toIntOrNull()] else null
         val local = SimpleDateFormat("HH:mm", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("GMT" + utc) }
-        return (city ?: zone) + "   " + local.format(Date(now)) +
+        return (city?.let(Labels::area) ?: zone) + "   " + local.format(Date(now)) +
             if (city != null) "  ·  " + Labels.zone(zone, country) else ""
     }
     fun scope(channels: List<Channel>, country: String, lockedSection: Boolean) =
@@ -58,10 +58,21 @@ object Geography {
     }
 }
 
-enum class Shelf(val title: String) {
+enum class Shelf(private val ru: String) {
     RECENT("Недавно смотрели"), LIVE("Сейчас в эфире"), STARTED("Только началось"),
     SOON("Скоро в эфире"), HOUR("Закончится за час"), LOCAL("Рядом с вами"),
-    MOVIES("Кино и сериалы"), POPULAR("В центре внимания")
+    MOVIES("Кино и сериалы"), POPULAR("В центре внимания");
+
+    val title get() = tr(ru, when (this) {
+        RECENT -> "Recently watched"
+        LIVE -> "Live now"
+        STARTED -> "Just started"
+        SOON -> "Starting soon"
+        HOUR -> "Ends within an hour"
+        LOCAL -> "Local channels"
+        MOVIES -> "Films and series"
+        POPULAR -> "Spotlight"
+    })
 }
 
 fun Schedule.shelf(c: Channel, shelf: Shelf, now: Long): Show? {

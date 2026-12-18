@@ -34,3 +34,13 @@ if __name__ == "__main__":
     if not playlist.startswith(b"#EXTM3U"):
         raise ValueError("Invalid Nexonic playlist")
     (DATA / "nexonic.m3u").write_bytes(playlist)
+    for name, url in {
+        "kodi": "https://raw.githubusercontent.com/jnk22/kodinerds-iptv/master/iptv/kodi/kodi_tv.m3u",
+        "index": "https://iptv-org.github.io/iptv/index.m3u",
+        "public": "https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u",
+    }.items():
+        with urllib.request.urlopen(url, timeout=60) as response:
+            playlist = response.read(16 * 1024 * 1024)
+        if not playlist.startswith(b"#EXTM3U"):
+            raise ValueError(f"Invalid {name} playlist")
+        (DATA / f"{name}.m3u").write_bytes(playlist)

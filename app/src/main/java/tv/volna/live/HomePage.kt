@@ -50,6 +50,7 @@ internal class HomePage(
     val body = a.line(true)
     val scroll = ScrollView(a).apply { isVerticalScrollBarEnabled=false;addView(body) }
     private val sheet by lazy { a.assets.open("programmes.png").use { BitmapFactory.decodeStream(it) } }
+    fun captionBackdrop(): View = Artwork(a,sheet,0,true)
     private var slide=0
     var first: View?=null
     private var lastKey = ""
@@ -72,7 +73,10 @@ internal class HomePage(
 
     fun bind(items: Map<Shelf,List<Channel>>, guide: Schedule, now: Long, compact: Boolean, force: Boolean) = with(a) {
         val signature=items.entries.joinToString { (s,list) ->
-            s.name + list.take(10).joinToString { it.id + guide.shelf(it,s,now)?.start }
+            s.name + list.take(10).joinToString { channel ->
+                val show = guide.shelf(channel,s,now)
+                channel.id + show?.start + show?.displayTitle
+            }
         } + compact + resources.configuration.screenWidthDp
         if (!force && signature==lastKey) return@with
         val oldY = scroll.scrollY
@@ -114,9 +118,9 @@ internal class HomePage(
             val copy = line(true).apply {
                 gravity=Gravity.CENTER_VERTICAL
                 setPadding(dp(if(compact) 17 else 25),dp(10),dp(8),dp(10))
-                val label=if(c==items[Shelf.RECENT]?.firstOrNull()) "СМОТРЕЛИ РАНЕЕ" else if(c==items[Shelf.LOCAL]?.firstOrNull()) "РЕГИОНАЛЬНЫЙ ЭФИР" else "СЕЙЧАС В ЭФИРЕ"
+                val label=if(c==items[Shelf.RECENT]?.firstOrNull()) tr("СМОТРЕЛИ РАНЕЕ", "RECENTLY WATCHED") else if(c==items[Shelf.LOCAL]?.firstOrNull()) tr("РЕГИОНАЛЬНЫЙ ЭФИР", "LOCAL TV") else tr("СЕЙЧАС В ЭФИРЕ", "LIVE NOW")
                 place(text("●   "+label,if(compact) 10 else 11,mint,true).apply {letterSpacing=0.1f})
-                place(text(show?.title ?: c.name,if(compact) 21 else 27,bright,true).apply {
+                place(text(show?.displayTitle ?: c.name,if(compact) 21 else 27,bright,true).apply {
                     isSingleLine=false; maxLines=2
                     ellipsize=android.text.TextUtils.TruncateAt.END
                     typeface=Typeface.DEFAULT_BOLD
@@ -124,7 +128,7 @@ internal class HomePage(
                 },MATCH,top=9)
                 place(text(if(show==null) Labels.category(c.genres.first()) else c.name+"   ·   "+show.hours(),
                     if(compact) 12 else 14,0xffd0dbe4.toInt(),true),MATCH,top=5)
-                place(text("Смотреть",14,ink,true).apply {
+                place(text(tr("Смотреть", "Watch"),14,ink,true).apply {
                     background=shape(mint,24); padding(16,8);symbol(R.drawable.ic_play,ink,18)
                 },WRAP,dp(39),top=14)
             }
@@ -136,7 +140,7 @@ internal class HomePage(
             if (oldFocus) { hero.alpha=0.6f;hero.animate().alpha(1f).setDuration(180).start() }
         }
         select(slide)
-        val next = icon(R.drawable.ic_nextarrow,"Другая передача",0x75070a10,bright) { select(slide+1) }
+        val next = icon(R.drawable.ic_nextarrow,tr("Другая передача", "Next pick"),0x75070a10,bright) { select(slide+1) }
         stage.addView(next,FrameLayout.LayoutParams(dp(42),dp(42),Gravity.BOTTOM or Gravity.END).apply {
             bottomMargin=dp(12); rightMargin=dp(12)
         })
@@ -146,7 +150,7 @@ internal class HomePage(
         val onSide = !compact && resources.configuration.screenWidthDp>=870 && choices.size >= 4
         if(onSide) {
             val picks=line(true)
-            picks.place(text("Быстрый выбор",16,bright,true),MATCH,bottom=8)
+            picks.place(text(tr("Быстрый выбор", "Quick picks"),16,bright,true),MATCH,bottom=8)
             val genres=choices.take(4)
             for(pair in genres.chunked(2)) {
                 val row=line()
@@ -171,7 +175,7 @@ internal class HomePage(
                 items[Shelf.LIVE].orEmpty().isNotEmpty()) continue
             val head=line()
             head.place(text(key.title,if(compact) 18 else 20,bright,true).apply {letterSpacing=-0.018f},0,WRAP,1f)
-            head.place(action("Все  ›") { see(key) }.apply {
+            head.place(action(tr("Все  ›", "All  ›")) { see(key) }.apply {
                 tag=key.name
                 background=states(0)
                 padding(10,4)
@@ -191,11 +195,11 @@ internal class HomePage(
                         place(ChannelBadge(a,logos).apply {bind(c)},dp(46),dp(33))
                         place(text(c.name,13,bright,true),0,WRAP,1f,left=9)
                     }, MATCH)
-                    place(text(show?.title ?: Labels.category(c.genres.first()),14,bright,true).apply {
+                    place(text(show?.displayTitle ?: Labels.category(c.genres.first()),14,bright,true).apply {
                         isSingleLine=false;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END
                         gravity=Gravity.TOP
                     },MATCH,0,1f,top=9)
-                    place(text(show?.hours() ?: c.regions.firstOrNull() ?: Labels.country(c.country),12,muted),MATCH)
+                    place(text(show?.hours() ?: c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country),12,muted),MATCH)
                     place(View(a).apply {
                         val fraction=if(show==null) 0f else ((now-show.start).toFloat()/(show.end-show.start)).coerceIn(0f,1f)
                         background=android.graphics.drawable.LayerDrawable(arrayOf(

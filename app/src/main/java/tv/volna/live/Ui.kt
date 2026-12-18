@@ -21,7 +21,7 @@ internal val mint = Color.rgb(99, 230, 198)
 internal val deep = Color.rgb(18, 60, 59)
 internal fun Context.dp(n: Int) = (resources.displayMetrics.density * n + 0.5f).toInt()
 internal fun Context.efirnoLogo() = ImageView(this).apply {
-    contentDescription = "Эфирно"
+    contentDescription = tr("Эфирно", "Efirno")
     setImageResource(R.drawable.efirno_logo)
 }
 
@@ -125,6 +125,7 @@ internal class ChannelBadge(context: Context, private val logos: Logos) : FrameL
 
 class ChannelGrid(private val context: Context, private val logos: Logos, private val health: StreamHealth, private val favorite: (Channel) -> Unit, private val more: (Channel) -> Unit) : BaseAdapter() {
     var channels = emptyList<Channel>()
+    internal var reception: Reception? = null
     var guideMode=false
     var shows = emptyMap<String, Show>()
     var favorites = emptySet<String>()
@@ -150,10 +151,10 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             background = context.shape(deep, 6)
         }
         lateinit var channel: Channel
-        val heart = context.icon(R.drawable.ic_heart, "В избранное", 0) { favorite(channel) }.apply {
+        val heart = context.icon(R.drawable.ic_heart, tr("В избранное", "Add to favourites"), 0) { favorite(channel) }.apply {
             isFocusable = false
         }
-        val menu = context.icon(R.drawable.ic_more, "Опции канала", 0,muted) { more(channel) }.apply {
+        val menu = context.icon(R.drawable.ic_more, tr("Опции канала", "Channel options"), 0,muted) { more(channel) }.apply {
             isFocusable=false
         }
         init {
@@ -186,17 +187,17 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             channel = c
             badge.bind(c)
             name.text = c.name
-            val location = c.regions.firstOrNull() ?: Labels.country(c.country)
+            val location = c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country)
             val details = listOfNotNull(Labels.category(c.genres.first()), location,
                 c.zones.firstOrNull()?.let { Labels.zone(it, c.country) }).joinToString("  ·  ")
             val show = shows[c.id]
             val now = System.currentTimeMillis()
             val live = show?.onAir(now) == true
-            programme.text = show?.title ?: details
+            programme.text = show?.displayTitle ?: details
             programme.setTextColor(if (show != null) bright else muted)
             programme.textSize = if (show == null) 13f else 14f
             if(guideMode && show!=null) {
-                name.text=show.title
+                name.text=show.displayTitle
                 programme.text=c.name
                 programme.setTextColor(muted)
             }
@@ -204,12 +205,14 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             if (live) progress.progress = ((now - show.start) * 100 / (show.end - show.start)).toInt()
             val state = if (c.restricted) Signal.UNKNOWN else health.signal(c)
             signal.text = when (state) {
-                Signal.VIDEO -> "Проверено"
-                Signal.RESPONDS -> "Есть сигнал"
-                Signal.CHECKING -> "Проверка…"
-                Signal.FAILED -> "Нет ответа"
+                Signal.VIDEO -> if (c.sources.any { reception?.priority(it) in listOf(0,1) }) tr("Стабильно","Stable")
+                    else tr("Есть видео","Video found")
+                Signal.RESPONDS -> tr("Есть сигнал", "Signal found")
+                Signal.CHECKING -> tr("Проверка…", "Checking…")
+                Signal.FAILED -> tr("Нет ответа", "No signal")
                 Signal.UNKNOWN -> ""
             }
+            if (reception?.captions(c) == true) signal.text = "CC  " + signal.text
             signal.visibility = if (signal.text.isEmpty()) GONE else VISIBLE
             signal.setTextColor(when (state) {
                 Signal.FAILED -> 0xffffb578.toInt()
@@ -218,10 +221,10 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             })
             info.text = when {
                 live -> show?.hours()
-                show != null -> "Позже · " + show.hours()
-                c.restricted -> "Требуется PIN"
-                c.sources.size == 1 -> "1 источник"
-                else -> "Источников · " + c.sources.size
+                show != null -> tr("Позже · ", "Later · ") + show.hours()
+                c.restricted -> tr("Требуется PIN", "PIN required")
+                c.sources.size == 1 -> tr("1 источник", "1 source")
+                else -> tr("Источников · ", "Sources · ") + c.sources.size
             }
             quality.visibility = if (c.bestHeight > 0 && !guideMode) VISIBLE else GONE
             quality.text = when {
@@ -233,7 +236,7 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             val liked = c.id in favorites
             heart.setImageResource(if (liked) R.drawable.ic_liked else R.drawable.ic_heart)
             heart.setColorFilter(if (liked) mint else muted)
-            heart.contentDescription = if (liked) "Из избранного" else "В избранное"
+            heart.contentDescription = if (liked) tr("Из избранного", "Remove from favourites") else tr("В избранное", "Add to favourites")
         }
     }
 

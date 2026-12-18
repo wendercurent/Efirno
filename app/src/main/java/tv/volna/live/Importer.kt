@@ -20,9 +20,18 @@ internal fun File.rows(handle: (JsonObject) -> Unit) {
 }
 
 object Importer {
+    // Assess the channel and feed, never a song or an individual XMLTV programme.
+    // Random URL signatures can contain "XXX". Adult Swim is a network name.
     private val adult = Regex(
-        """(?i)xxx|18\s*\+|adult|nsfw|эрот|порно|porn|eroti|onlyfans|playboy|\bsex\b|sexy"""
+        """(?i)(?<![\p{L}\d])xxx(?![\p{L}\d])|(?<!\d)18\s*\+|nsfw|эрот|порно|porn|eroti|onlyfans|playboy|\bsex\b|sexy|18\s*плюс"""
     )
+    private val musicOrAnimation = Regex("""(?i)adult[\s._-]*(swim|animation|contemporary)|pop[\s._-]*adult""")
+    internal fun explicit(label: String) = adult.containsMatchIn(label) ||
+        musicOrAnimation.replace(label,"").contains("adult",true)
+    internal fun sensitiveStream(title: String, url: String): Boolean {
+        val path = url.substringBefore('?').substringBefore('#')
+        return explicit(title) || explicit(path)
+    }
     private val cyrillic = Regex("[А-Яа-яЁё]")
     private val number = Regex("""\d+""")
     private val localIp = Regex("""(127|10|0|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\..*""")
@@ -68,18 +77,64 @@ object Importer {
     }.orEmpty()
 
     private val tvgLogo = Regex("tvg-logo=\"([^\"]+)\"")
+    // This directory omits tvg-id. Only use reviewed, unambiguous channel/edition pairs.
+    private val publicIds = mapOf(
+        "DW English" to "DW.de@English", "DW Arabic" to "DW.de@Arabic", "DW Español" to "DW.de@Espanol",
+        "France 24 English" to "France24.fr@English", "France 24 Arabic" to "France24.fr@Arabic",
+        "France 24 Español" to "France24.fr@Spanish", "BBC Arabic" to "BBCArabic.uk",
+        "BBC Persian" to "BBCPersian.uk", "ABC News Live" to "ABCNewsLive.us", "Alhurra" to "Alhurra.us",
+        "Al Jazeera English" to "AlJazeera.qa@English", "Al Jazeera Arabic" to "AlJazeera.qa@Arabic",
+        "CGTN" to "CGTN.cn", "CGTN Russian" to "CGTNRussian.cn", "CGTN Spanish" to "CGTNSpanish.cn",
+        "CGTN Arabic" to "CGTNArabic.cn", "CGTN French" to "CGTNFrench.cn",
+        "Euronews English" to "EuronewsEnglish.fr", "TRT World" to "TRTWorld.tr",
+        "NHK World-Japan" to "NHKWorldJapan.jp", "DD News" to "DDNews.in", "Belarus 24" to "Belarus24.by",
+        "Red Bull TV" to "RedBullTV.at", "Esport3" to "Esport3.es", "TVRI Sport" to "TVRISport.id",
+        "SportsGrid" to "SportsGrid.us"
+    )
+
+    private val wdr = mapOf("Aachen" to "Aachen","Bonn" to "Bonn","Bergisches Land" to "Wuppertal",
+        "Dortmund" to "Dortmund","Düsseldorf" to "Dusseldorf","Duisburg" to "Duisburg","Köln" to "Koln",
+        "Münsterland" to "Munster","Ostwestfalen" to "Bielefeld","Südwestfalen" to "Siegen","Ruhr" to "Essen")
+
+    internal fun kodiId(id: String?, name: String): String? = when(id) {
+        "WDRFernsehen.de" -> wdr[name.removePrefix("WDR ").removeSuffix(" HD")]?.let { "$id@$it" }
+        "BRFernsehen.de" -> if (name == "BR Fernsehen Süd HD") "$id@Sud" else null
+        "NDRFernsehen.de" -> if (name == "NDR Niedersachsen HD") "$id@Niedersachsen" else null
+        "France24.fr" -> null // Language not specified
+        "ARTE.de" -> "arte.de"
+        "ARTE.fr" -> "arte.fr"
+        "ArirangTv.kr" -> "ArirangTV.kr"
+        "BILD.de" -> "Bild.de"
+        "DeLuxeMusic.de" -> "DeluxeMusic.de"
+        "Kika.de" -> "KiKA.de"
+        "OE24TV.at" -> "oe24TV.at"
+        "OKTO.at" -> "Okto.at"
+        "ProTVInternational.ro" -> "PROTVInternational.ro"
+        "digi24.ro" -> "Digi24.ro"
+        "tvingolstadt.de" -> "TVIngolstadt.de"
+        "tvmainfranken.de" -> "TVMainfranken.de"
+        else -> id
+    }
+
     private fun parseExtra(file: File, logos: MutableMap<String, String>, add: (String, Source) -> Unit) {
         if (!file.isFile) return
         var id = ""
         file.forEachLine { row ->
             val line = row.trim()
             if (line.startsWith("#EXTINF:")) {
-                id = tvg.find(line)?.groupValues?.get(1).orEmpty().takeUnless { adult.containsMatchIn(line) }.orEmpty()
+                val name = line.substringAfter(',').trim()
+                val raw = tvg.find(line)?.groupValues?.get(1)
+                val known = when (file.name) {
+                    "public.m3u" -> publicIds[name]
+                    "kodi.m3u" -> kodiId(raw,name)
+                    else -> raw
+                }
+                id = known.orEmpty().takeUnless { explicit(line) }.orEmpty()
                 val logo = tvgLogo.find(line)?.groupValues?.get(1).orEmpty()
                 if (id.isNotBlank() && logo.startsWith("https://") && usable(logo)) logos[id] = logo
             } else if (line.isNotEmpty() && !line.startsWith("#")) {
                 if (id.isNotBlank() && usable(line) && line.startsWith("https://") &&
-                    (line.contains(".m3u8") || line.contains(".mpd")) && !adult.containsMatchIn(line)) {
+                    (line.contains(".m3u8") || line.contains(".mpd")) && !sensitiveStream("",line)) {
                     add(id, Source(line, freeTv = true))
                 }
                 id = ""
@@ -97,7 +152,7 @@ object Importer {
             val id = row.str("channel")
             val url = row.str("url")
             if (id.isBlank() || id in blocked || !usable(url)) return@rows
-            if (adult.containsMatchIn(row.str("title") + " " + url)) suspect.add(id)
+            if (sensitiveStream(row.str("title"),url)) suspect.add(id)
             val labels = row.list("labels")
             val quality = number.find(row.str("quality"))?.value?.toIntOrNull() ?: 0
             ids.add(id)
@@ -115,13 +170,14 @@ object Importer {
                 ids.add(id)
             }
         }
-        // Nexonic uses the iptv-org Channel@Feed keys. Keep time shifts separate.
-        parseExtra(File(dir, "nexonic.m3u"), extraLogos) { key, source ->
-            val id = key.substringBefore('@')
-            val feed = key.substringAfter('@', "SD")
-            if (id !in blocked && id.isNotBlank()) {
-                sources.getOrPut(Key(id, feed)) { mutableListOf() }.add(source.copy(freeTv = false))
-                ids.add(id)
+        for (file in listOf("nexonic.m3u", "index.m3u", "public.m3u", "kodi.m3u")) {
+            parseExtra(File(dir, file), extraLogos) { key, source ->
+                val id = key.substringBefore('@')
+                val feed = key.substringAfter('@', "SD")
+                if (id !in blocked && id.isNotBlank()) {
+                    sources.getOrPut(Key(id, feed)) { mutableListOf() }.add(source.copy(freeTv = false))
+                    ids.add(id)
+                }
             }
         }
         val channels = hashMapOf<String, Meta>()
@@ -138,7 +194,7 @@ object Importer {
                 names.firstOrNull { cyrillic.containsMatchIn(it) } ?: names.first() else names.first()
             val aliases = names.joinToString(" ")
             channels[id] = Meta(display, aliases, country, cats.ifEmpty { listOf("other") },
-                flag || id in suspect || adult.containsMatchIn(id + " " + aliases + " " + cats.joinToString()))
+                flag || id in suspect || explicit(id + " " + aliases + " " + cats.joinToString()))
         }
 
         val feeds = hashMapOf<Key, Feed>()
@@ -153,7 +209,7 @@ object Importer {
                 }
             }.distinct()
             val name = row.str("name")
-            if (adult.containsMatchIn(name)) suspect.add(key.id)
+            if (explicit(name)) suspect.add(key.id)
             feeds[key] = Feed(name, areas, row.list("timezones"))
         }
 
@@ -215,7 +271,7 @@ object Importer {
                 if (restricted) listOf("xxx") else meta.categories,
                 areas.map { Labels.region(it, subdivisions[it] ?: it) },
                 Labels.zones(meta.country, key.version, areas, feed?.zones.orEmpty()),
-                restricted, entries.sortedWith(sorted).distinctBy { it.url }.take(64), images)
+                restricted, entries.distinctBy { it.url }.sortedWith(sorted).take(64), images)
         }
         return result.sortedWith(compareBy<Channel> { it.country != "RU" }
             .thenBy { priority.indexOf(it.id).takeIf { index -> index >= 0 } ?: 999 }

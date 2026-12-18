@@ -11,7 +11,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -42,10 +42,69 @@ class Playback(
     private var rendered = false
     private var height = 0
     private val timeout = Runnable { next() }
-    private val lastGood = mutableMapOf<String, String>()
+    private val prefs = context.getSharedPreferences("volna",0)
+    internal val reception = Reception(context)
+    internal val journey = Journey(context)
+    internal val bufferMode get() = BufferMode.values().getOrElse(prefs.getInt("buffer",1)) { BufferMode.AUTO }
+    private var initial = 0L
+    private var startup = 0L
+    private var stalled = false
+    private var transient = true
+    private var waitingSince = 0L
+    private var softLimit = 0
+    private var modern = false
+    private var protocol = ""
+    var touring = false
+    private val stable = Runnable {
+        val c = channel
+        if (rendered && engine?.isPlaying == true && c != null && !c.restricted) {
+            val src = c.sources[index]
+            reception.stable(src,startup)
+            lastGood.edit().putString(c.id,src.url.hashCode().toString()).apply()
+        }
+    }
+    private val visited = Runnable { if (touring && engine?.isPlaying == true) channel?.let(journey::watch) }
+    private val lastGood = context.getSharedPreferences("successfulSources", 0)
+    val captions = Captions(context, view).also { cc ->
+        cc.onEvidence = { channel?.let(reception::confirm) }
+    }
+    fun setQuality(value: Int) {
+        val c = channel
+        val key = if (c != null && !c.restricted && prefs.getBoolean("remember",true)) "limit."+c.id else "limit"
+        if (c?.restricted != true) prefs.edit().putInt(key,value).apply()
+        softLimit = 0
+        limit = value
+    }
+    fun diagnostics(): String {
+        val c = channel ?: return tr("Откройте канал для диагностики","Open a channel to see diagnostics")
+        val src = c.sources[index]
+        val player = engine
+        return listOfNotNull(c.name,runCatching { java.net.URI(src.url).host }.getOrNull(),
+            protocol + " · " + bufferMode.label,
+            player?.let { tr("В буфере ","Buffered ") + it.totalBufferedDuration / 1000 + tr(" с"," s") },
+            if (height > 0) "${height}p" else null,
+            if (startup > 0) tr("Текущий старт ","This startup ") + startup + tr(" мс"," ms") else null,
+            if (c.restricted) null else reception.summary(src),
+            if (engine == null) problem else null).filter { it.isNotBlank() }.joinToString("\n")
+    }
+
+    var manualIndex: Int? = null
+        private set
+    private var recovered = false
+    private var stableSince = 0L
+    private var behindLive = false
+    private fun now() = android.os.SystemClock.elapsedRealtime()
 
     fun play(c: Channel, start: Int? = null) {
         channel = c
+        waitingSince = 0
+        modern = prefs.getBoolean("http.modern",true)
+        softLimit = 0
+        val global = prefs.getInt("limit",0)
+        limit = if (c.restricted || !prefs.getBoolean("remember",true)) global else prefs.getInt("limit."+c.id,global)
+        manualIndex = start
+        recovered = false
+        behindLive = false
         tried.clear()
         started = android.os.SystemClock.elapsedRealtime()
         index = start ?: preferred(c)
@@ -54,18 +113,13 @@ class Playback(
     }
 
     private fun preferred(c: Channel): Int {
-        fun host(i: Int) = c.sources[i].url.substringAfter("://").substringBefore('/')
-        val used = tried.mapTo(hashSetOf(), ::host)
-        return c.sources.indices.filterNot { it in tried }.minWithOrNull(
-            compareBy<Int> { health.priority(c.sources[it]) }
-                .thenBy { host(it) in used }
-                .thenBy { c.sources[it].url != lastGood[c.id] }
-                .thenBy { !c.sources[it].url.contains("/index.m3u8") }
-        ) ?: 0
+        val hash = if (c.restricted) null else lastGood.getString(c.id, null)
+        val last = c.sources.firstOrNull { it.url.hashCode().toString() == hash }?.url
+        return preferredSource(c, tried, last, limit, { if (c.restricted) 0 else reception.priority(it) }, health::signal)
     }
 
     private fun configure(player: ExoPlayer) {
-        val max = if (limit == 0) Int.MAX_VALUE else limit
+        val max = listOf(limit,softLimit).filter { it > 0 }.minOrNull() ?: Int.MAX_VALUE
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setMaxVideoSize(Int.MAX_VALUE, max).build()
     }
@@ -75,54 +129,100 @@ class Playback(
         release()
         val src = c.sources[index]
         tried.add(index)
-        problem = "Сервер канала не ответил вовремя"
+        problem = tr("Сервер канала не ответил вовремя", "The server timed out")
         rendered = false
         height = 0
-        status((if (tried.size == 1) "Подключаемся" else "Пробуем другой источник") +
-            "  ·  " + tried.size + " из " + minOf(3, c.sources.size), false)
-        val http = DefaultHttpDataSource.Factory()
-            .setUserAgent(src.agent.ifEmpty { APP_USER_AGENT })
-            .setConnectTimeoutMs(4000)
-            .setReadTimeoutMs(5500)
-            .setAllowCrossProtocolRedirects(true)
-        if (src.referer.isNotBlank()) http.setDefaultRequestProperties(mapOf("Referer" to src.referer))
+        stableSince = 0L
+        transient = true
+        stalled = false
+        initial = now()
+        startup = 0L
+        if (recovered) status(tr("Восстанавливаем эфир…", "Reconnecting…"), false)
+        else if (manualIndex != null) status(tr("Подключаемся", "Connecting") + " · " + (index + 1), false)
+        else status((if (tried.size == 1) tr("Подключаемся", "Connecting") else tr("Пробуем другой источник", "Trying another source")) +
+            "  ·  " + tried.size + tr(" из ", " of ") + minOf(3, c.sources.size), false)
+        val mode = bufferMode
+        val http = streamFactory(context,src,modern,mode == BufferMode.SAFE)
+        protocol = if (http is androidx.media3.datasource.DefaultHttpDataSource.Factory) "HTTP" else "HttpEngine"
         val media = MediaItem.Builder().setUri(src.url)
+        if (mode.offset > 0) media.setLiveConfiguration(MediaItem.LiveConfiguration.Builder()
+            .setTargetOffsetMs(mode.offset).build())
         val path = src.url.substringBefore('?').lowercase()
         if (".m3u8" in path || path.endsWith(".m3u")) media.setMimeType(MimeTypes.APPLICATION_M3U8)
         if (".mpd" in path) media.setMimeType(MimeTypes.APPLICATION_MPD)
-        val player = ExoPlayer.Builder(context)
+        // A backup stream can lack the current subtitle rendition. Try another decoder first.
+        val renderers = SpeechRenderers(context,captions.audio).setEnableDecoderFallback(true)
+        val player = ExoPlayer.Builder(context,renderers)
             .setLoadControl(DefaultLoadControl.Builder()
-                .setBufferDurationsMs(12000, 30000, 1000, 2000).build())
+                .setBufferDurationsMs(mode.min, mode.max, mode.start, mode.resume).build())
             .setMediaSourceFactory(DefaultMediaSourceFactory(context).setDataSourceFactory(http))
             .build()
         engine = player
         configure(player)
         view.player = player
+        captions.forChannel(c)
+        captions.attach(player)
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
         player.setHandleAudioBecomingNoisy(true)
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 if (engine !== player) return
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && !behindLive) {
+                    behindLive = true
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    schedule(12000)
+                    return
+                }
+                val code = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode ?: 0
+                transient = retryableStatus(code) && error.errorCode in 2000..2999
                 problem = when (error.errorCode) {
-                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "Сервер отказал в доступе к эфиру"
-                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> "Не удалось связаться с сервером канала"
+                    PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "HTTP $code · " + when(code) {
+                        403,401 -> tr("Доступ ограничен","Access restricted")
+                        404,410 -> tr("Адрес эфира недоступен","Stream URL unavailable")
+                        429 -> tr("Лимит запросов","Request limit reached")
+                        else -> tr("Ошибка сервера","Server error")
+                    }
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> tr("Истекло время ожидания","Network timeout")
+                    PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED -> tr("Не удалось связаться с сервером канала", "Could not reach the channel server")
                     PlaybackException.ERROR_CODE_DECODING_FAILED,
                     PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
-                    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> "Устройство не смогло декодировать эфир"
+                    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED -> tr("Устройство не смогло декодировать эфир", "This device could not decode the stream")
                     PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED,
-                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> "Источник вернул неподдерживаемый формат"
-                    else -> "Не удалось получить видео от источника"
+                    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED -> tr("Источник вернул неподдерживаемый формат", "Unsupported stream format")
+                    else -> tr("Не удалось получить видео от источника", "Could not get video")
                 }
-                schedule(0)
+                schedule(if (code == 429 || code in 500..599) 1000 else 0)
+            }
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (engine !== player) return
+                handler.removeCallbacks(stable)
+                handler.removeCallbacks(visited)
+                if (isPlaying) {
+                    handler.postDelayed(stable,30000)
+                    if (touring) handler.postDelayed(visited,60000)
+                }
             }
             override fun onPlaybackStateChanged(state: Int) {
                 if (engine !== player) return
                 when (state) {
-                    Player.STATE_ENDED -> { problem = "Трансляция завершилась"; schedule(0) }
-                    Player.STATE_BUFFERING -> if (rendered) {
-                        status("Буферизация…", false)
-                        schedule(10000)
+                    Player.STATE_ENDED -> { problem = tr("Трансляция завершилась", "The stream ended"); schedule(0) }
+                    Player.STATE_BUFFERING -> if (rendered && player.playWhenReady) {
+                        if (!stalled) {
+                            stalled = true
+                            if (!c.restricted && connected()) reception.stall(src)
+                            if (height > 480) {
+                                softLimit = if (height > 720) 720 else 480
+                                configure(player)
+                                handler.removeCallbacks(restoreQuality)
+                                handler.postDelayed(restoreQuality,60000)
+                            }
+                        }
+                        problem = tr("Поток остановился во время загрузки", "Playback stalled while buffering")
+                        status(tr("Буферизация…", "Buffering…"), false)
+                        schedule(14000)
                     }
                     Player.STATE_READY -> if (rendered) accept(src)
                 }
@@ -138,12 +238,11 @@ class Playback(
                 if (rendered) playing(height)
             }
         })
-        val timeLeft = 20500L - (android.os.SystemClock.elapsedRealtime() - started)
+        val timeLeft = 28000L - (now() - started)
         val firstWait = when {
-            health.signal(src) == Signal.FAILED -> 5000L
-            c.sources.size == 1 && health.signal(src) == Signal.UNKNOWN -> 7500L
-            c.sources.size == 1 -> 10000L
-            else -> 8500L
+            manualIndex != null || recovered || c.sources.size == 1 -> 13000L
+            health.signal(src) == Signal.FAILED -> 6500L
+            else -> 10000L
         }
         schedule(minOf(firstWait, timeLeft.coerceAtLeast(2000L)))
         player.setMediaItem(media.build())
@@ -153,7 +252,10 @@ class Playback(
 
     private fun accept(source: Source) {
         handler.removeCallbacks(timeout)
-        channel?.let { lastGood[it.id] = source.url }
+        if (stableSince == 0L || stalled) stableSince = now()
+        if (startup == 0L) startup = now() - initial
+        waitingSince = 0
+        stalled = false
         health.mark(source, Signal.VIDEO)
         status("", false)
         playing(height)
@@ -164,24 +266,59 @@ class Playback(
         handler.postDelayed(timeout, delay)
     }
 
+    private val restoreQuality = Runnable { softLimit = 0; engine?.let(::configure) }
+    private fun connected() = runCatching {
+        context.getSystemService(android.net.ConnectivityManager::class.java).activeNetwork != null
+    }.getOrDefault(true)
     private fun next() {
         val c = channel ?: return
-        health.mark(c.sources[index], Signal.FAILED)
-        if (rendered) {
-            started = android.os.SystemClock.elapsedRealtime()
+        if (!connected()) {
+            if (waitingSince == 0L) waitingSince = now()
+            if (now() - waitingSince < 60000) {
+                release()
+                status(tr("Нет сети · ждём подключения…","Offline · waiting for connection…"),false)
+                schedule(2000)
+                return
+            }
+            status(tr("Сеть недоступна. Проверьте подключение и повторите.","Offline. Check your connection and retry."),true)
+            return
+        }
+        if (waitingSince != 0L) {
+            waitingSince = 0L
+            started = now()
+            recovered = false
+            connect()
+            return
+        }
+        if (rendered && now() - stableSince > 30000L) {
+            started = now()
             tried.clear()
             tried.add(index)
+            recovered = false
+            behindLive = false
         }
-        if (tried.size < minOf(3, c.sources.size) && android.os.SystemClock.elapsedRealtime() - started < 19000L) {
+        if (!stalled && !c.restricted) reception.stall(c.sources[index])
+        if (transient && !recovered && (rendered || ((protocol == "HttpEngine" || now()-initial < 6500) && (manualIndex != null || c.sources.size == 1)))) {
+            modern = false
+            recovered = true
+            started = now()
+            connect()
+            return
+        }
+        health.mark(c.sources[index], Signal.FAILED)
+        if (manualIndex == null && tried.size < minOf(3, c.sources.size) && now() - started < 26000L) {
             index = preferred(c)
+            recovered = false
+            behindLive = false
             connect()
         } else {
             release()
             val hint = when {
-                c.sources.all { it.geo } -> "Возможны ограничения по стране."
-                c.sources.size == 1 -> "У этого канала один источник."
-                tried.size < c.sources.size -> "Другие адреса доступны в меню «Поток»."
-                else -> "Все источники этого канала недоступны."
+                manualIndex != null && c.sources.size > 1 -> tr("Выберите «Автоматически» в меню «Поток».", "Select Automatic in Source.")
+                c.sources.all { it.geo } -> tr("Возможны ограничения по стране.", "Regional restrictions may apply.")
+                c.sources.size == 1 -> tr("У этого канала один источник.", "This channel has only one source.")
+                tried.size < c.sources.size -> tr("Другие адреса доступны в меню «Поток».", "Other sources are available under Source.")
+                else -> tr("Все источники этого канала недоступны.", "All sources are unavailable.")
             }
             status(problem + ". " + hint, true)
         }
@@ -202,7 +339,12 @@ class Playback(
 
     private fun release() {
         handler.removeCallbacks(timeout)
+        handler.removeCallbacks(stable)
+        handler.removeCallbacks(visited)
+        handler.removeCallbacks(restoreQuality)
+        softLimit = 0
         val old = engine
+        captions.detach()
         engine = null
         view.player = null
         old?.release()
@@ -211,5 +353,7 @@ class Playback(
     fun close() {
         channel = null
         release()
+        captions.forChannel(null)
+        limit = prefs.getInt("limit",0)
     }
 }
