@@ -68,6 +68,74 @@ internal class SpeechAudio(context: Context, private val display: (String) -> Un
         val worker = Executors.newSingleThreadExecutor()
     }
 
+    private class Sample {
+        val pcm = ShortArray(16000 * 6)
+        @Volatile var size = 0
+    }
+    @Volatile private var sample: Sample? = null
+    private var classify: ((Sample) -> Unit)? = null
+    val identifying get() = sample != null
+    fun cancelIdentification() {
+        sample = null
+        classify = null
+    }
+
+    /** The worker releases the current model before trying each candidate.
+     * Only the first six seconds of mono PCM are retained, in memory. */
+    fun identify(candidates: List<SpeechModel>, done: (String?) -> Unit) {
+        listen(null)
+        val chunk = Sample()
+        fun complete(result: String?) {
+            if (sample !== chunk) return
+            cancelIdentification()
+            done(result)
+        }
+        classify = { captured ->
+            if (sample === captured) worker.execute {
+                val scores = mutableListOf<VoiceScore>()
+                for (spec in candidates) {
+                    if (sample !== captured) return@execute
+                    val mem = store.memory()
+                    if (mem.lowMemory || mem.availMem < 350000000L) break
+                    if (!store.acquire(spec)) continue
+                    try {
+                        runCatching { score(spec,captured.pcm) }.getOrNull()?.let { scores.add(it) }
+                    } finally { store.release(spec) }
+                }
+                if (BuildConfig.DEBUG) android.util.Log.d("SpeechProbe","Scores $scores")
+                main.post { complete(bestSpeech(scores)) }
+            }
+        }
+        sample = chunk
+        main.postDelayed({ if (sample === chunk && chunk.size < chunk.pcm.size) complete(null) },20000)
+        main.postDelayed({ complete(null) },45000)
+    }
+
+    private fun score(spec: SpeechModel, pcm: ShortArray): VoiceScore {
+        var count = 0
+        var sum = 0.0
+        fun collect(data: String) {
+            val words = JSONObject(data).optJSONArray("result") ?: return
+            for (i in 0 until words.length()) {
+                sum += words.getJSONObject(i).optDouble("conf",0.0)
+                count++
+            }
+        }
+        val model = Model(store.file(spec).absolutePath)
+        try {
+            val recognizer = Recognizer(model,16000f)
+            try {
+                recognizer.setWords(true)
+                for (i in pcm.indices step 8000) {
+                    val part = pcm.copyOfRange(i,minOf(pcm.size,i+8000))
+                    if (recognizer.acceptWaveForm(part,part.size)) collect(recognizer.result)
+                }
+                collect(recognizer.finalResult)
+            } finally { recognizer.close() }
+        } finally { model.close() }
+        return VoiceScore(spec.lang,count,if (count > 0) sum/count else 0.0)
+    }
+
     fun listen(model: SpeechModel?) {
         if (current?.spec == model) return
         val old = current
@@ -90,8 +158,18 @@ internal class SpeechAudio(context: Context, private val display: (String) -> Un
     }
 
     override fun handleBuffer(buffer: ByteBuffer) {
-        val session = current ?: return
         val converter = format ?: return
+        val probe = sample
+        if (probe != null) {
+            if (probe.size == probe.pcm.size) return
+            val audio = converter.convert(buffer.duplicate().order(ByteOrder.nativeOrder()))
+            val length = minOf(audio.size,probe.pcm.size - probe.size)
+            audio.copyInto(probe.pcm,probe.size,0,length)
+            probe.size += length
+            if (probe.size == probe.pcm.size) main.post { if (sample === probe) classify?.invoke(probe) }
+            return
+        }
+        val session = current ?: return
         if (!session.ready) return
         session.received = true
         // Initial model warm-up can be slower than real time. Bound latency without

@@ -10,7 +10,6 @@ import android.view.translation.*
 @TargetApi(31)
 internal class CaptionTranslation(private val context: Context, private val failed: () -> Unit) {
     private var translator: Translator? = null
-    val ready get() = translator != null
     private var closed = false
     private var pending: (() -> Unit)? = null
     private var signal: CancellationSignal? = null

@@ -88,4 +88,21 @@ class CatalogTest {
         assertFalse(Pin.verify("125679", hash))
         assertFalse(hash.contentEquals(Pin.create("125678")))
     }
+
+    @Test fun reviewedStreamsNeedOpenUnblockedMetadataAndKeepTheirRegion() {
+        val dir = folder.root
+        File(dir,"blocklist.json").writeText("""[{"channel":"GOOD.au"}]""")
+        File(dir,"channels.json").writeText("""[
+            {"id":"KVFTV.fo","country":"FO","name":"KVF TV","is_nsfw":false},
+            {"id":"GOOD.au","country":"AU","name":"GOOD.","is_nsfw":false},
+            {"id":"LMN.au","country":"AU","name":"LMN","closed":"2024-01-01","is_nsfw":false},
+            {"id":"Channel9.au","country":"AU","name":"Channel 9","is_nsfw":false}
+        ]""")
+        File(dir,"streams.json").writeText("[]")
+        File(dir,"feeds.json").writeText("""[{"channel":"Channel9.au","id":"Sydney","name":"Sydney","broadcast_area":["s/AU-NSW"]}]""")
+        val channels = Importer.compile(dir,emptyMap(),emptyMap())
+        assertEquals(setOf("KVFTV.fo","Channel9.au@Sydney"),channels.map { it.id }.toSet())
+        assertTrue(channels.single { it.country == "AU" }.name.contains("Sydney"))
+        assertTrue(channels.flatMap { it.sources }.all { Importer.usable(it.url) })
+    }
 }

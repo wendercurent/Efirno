@@ -16,6 +16,19 @@ internal enum class ArrowAction(val ru: String, val en: String) {
     }
 }
 
+internal fun liveMime(url: String): String? {
+    val clean = url.substringBefore('#').lowercase()
+    val path = clean.substringBefore('?')
+    val hints = clean.substringAfter('?', "").split('&')
+    return when {
+        path.endsWith(".m3u8") || path.endsWith(".m3u") || ".m3u8/" in path ||
+            hints.any { it == "type=m3u8" || it == "format=m3u8" || it == "format=hls" || it == "type=hls" } ->
+            "application/x-mpegURL"
+        path.endsWith(".mpd") || ".mpd/" in path || "format=dash" in hints -> "application/dash+xml"
+        else -> null
+    }
+}
+
 internal fun preferredSource(c: Channel, tried: Set<Int>, last: String?, limit: Int,
                              experience: (Source) -> Int = { 0 }, signal: (Source) -> Signal): Int {
     fun host(src: Source) = src.url.substringAfter("://").substringBefore('/')
@@ -27,13 +40,11 @@ internal fun preferredSource(c: Channel, tried: Set<Int>, last: String?, limit: 
             val state = signal(src)
             when {
                 state == Signal.FAILED -> 90
+                // Recent evidence on this network outranks a week-old remembered URL.
+                state == Signal.VIDEO -> rank * 2 + if (src.url == last) 0 else 1
                 rank >= 4 -> 70
-                else -> rank * 10 + when {
-                    state == Signal.VIDEO -> if (src.url == last) 0 else 1
-                    src.url == last -> 2
-                    state == Signal.RESPONDS -> 3
-                    else -> 4
-                }
+                state == Signal.RESPONDS -> 10 + rank * 2 + if (src.url == last) 0 else 1
+                else -> 30 + rank * 2 + if (src.url == last) 0 else 1
             }
         }.thenBy { host(c.sources[it]) in used }
             .thenBy { c.sources[it].geo }

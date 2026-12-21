@@ -13,8 +13,8 @@ import android.widget.*
 
 internal const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
 internal const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
-internal val ink = Color.rgb(9, 12, 17)
-internal val panel = Color.rgb(20, 26, 36)
+internal val ink get() = if (Performance.style=="oled") Color.BLACK else Color.rgb(9, 12, 17)
+internal val panel get() = if (Performance.style=="oled") Color.rgb(11,14,18) else Color.rgb(20, 26, 36)
 internal val muted = Color.rgb(165, 181, 201)
 internal val bright = Color.rgb(242, 247, 253)
 internal val mint = Color.rgb(99, 230, 198)
@@ -139,7 +139,7 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
         val programme = context.text("", 14).apply {
             isSingleLine=false;maxLines=2;ellipsize=TextUtils.TruncateAt.END
         }
-        val signal = context.text("", 12, mint, true)
+        val signal = context.text("", 12, mint, true).apply { visibility = GONE }
         val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = android.content.res.ColorStateList.valueOf(mint)
@@ -183,51 +183,75 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
                 place(menu,context.dp(44),context.dp(44))
             })
         }
-        fun bind(c: Channel) {
-            channel = c
-            badge.bind(c)
-            name.text = c.name
-            val location = c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country)
-            val details = listOfNotNull(Labels.category(c.genres.first()), location,
-                c.zones.firstOrNull()?.let { Labels.zone(it, c.country) }).joinToString("  ·  ")
-            val show = shows[c.id]
-            val now = System.currentTimeMillis()
-            val live = show?.onAir(now) == true
-            programme.text = show?.displayTitle ?: details
-            programme.setTextColor(if (show != null) bright else muted)
-            programme.textSize = if (show == null) 13f else 14f
-            if(guideMode && show!=null) {
-                name.text=show.displayTitle
-                programme.text=c.name
-                programme.setTextColor(muted)
-            }
-            progress.visibility = if (live) VISIBLE else GONE
-            if (live) progress.progress = ((now - show.start) * 100 / (show.end - show.start)).toInt()
+        fun updateSignal() {
+            val c = channel
             val state = if (c.restricted) Signal.UNKNOWN else health.signal(c)
-            signal.text = when (state) {
+            val r=reception
+            val record=r?.record(c)
+            val now=System.currentTimeMillis()
+            val label = when {
+                state==Signal.FAILED -> tr("Нет ответа","No signal")
+                record?.reliable(now)==true -> tr("Надёжный","Reliable")
+                record?.confirmed(now)==true -> tr("Стабильно","Stable")
+                state==Signal.UNKNOWN && r?.frame(c)?.confirmed(now)==true -> tr("Есть видео","Video found")
+                record!=null && record.failures>1 && record.lastFailure>record.time && now-record.lastFailure in 0..900000 ->
+                    tr("Нестабильно","Unstable")
+                else -> when (state) {
                 Signal.VIDEO -> if (c.sources.any { reception?.priority(it) in listOf(0,1) }) tr("Стабильно","Stable")
                     else tr("Есть видео","Video found")
                 Signal.RESPONDS -> tr("Есть сигнал", "Signal found")
                 Signal.CHECKING -> tr("Проверка…", "Checking…")
                 Signal.FAILED -> tr("Нет ответа", "No signal")
                 Signal.UNKNOWN -> ""
+                }
             }
-            if (reception?.captions(c) == true) signal.text = "CC  " + signal.text
+            val text = if (reception?.captions(c) == true) "CC  $label" else label
+            if (signal.text == text) return
+            signal.text = text
             signal.visibility = if (signal.text.isEmpty()) GONE else VISIBLE
             signal.setTextColor(when (state) {
                 Signal.FAILED -> 0xffffb578.toInt()
                 Signal.CHECKING -> muted
                 else -> mint
             })
+        }
+
+        fun updateTitle() {
+            val title = shows[channel.id]?.displayTitle ?: return
+            if (programme.text != title) programme.text = title
+        }
+
+        fun bind(c: Channel) {
+            if (!::channel.isInitialized || channel !== c) {
+                channel = c
+                badge.bind(c)
+                name.text = c.name
+            }
+            val show = shows[c.id]
+            val now = System.currentTimeMillis()
+            val live = show?.onAir(now) == true
+            val title = show?.displayTitle ?: run {
+                val location = c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country)
+                listOfNotNull(Labels.category(c.genres.first()), location,
+                    c.zones.firstOrNull()?.let { Labels.zone(it, c.country) }).joinToString("  ·  ")
+            }
+            if (programme.text != title) programme.text = title
+            programme.setTextColor(if (show != null) bright else muted)
+            programme.textSize = if (show == null) 13f else 14f
+            progress.visibility = if (live) VISIBLE else GONE
+            if (live) progress.progress = ((now - show.start) * 100 / (show.end - show.start)).toInt()
+            updateSignal()
             info.text = when {
-                live -> show?.hours()
+                live -> show.hours() + "  ·  " + ((show.end-now+59999)/60000) + tr(" мин"," min")
                 show != null -> tr("Позже · ", "Later · ") + show.hours()
                 c.restricted -> tr("Требуется PIN", "PIN required")
                 c.sources.size == 1 -> tr("1 источник", "1 source")
                 else -> tr("Источников · ", "Sources · ") + c.sources.size
             }
-            quality.visibility = if (c.bestHeight > 0 && !guideMode) VISIBLE else GONE
+            quality.visibility = if (guideMode || c.bestHeight > 0) VISIBLE else GONE
             quality.text = when {
+                guideMode && live -> tr("ЭФИР","LIVE")
+                guideMode -> show?.hours()?.substringBefore('–').orEmpty()
                 c.bestHeight >= 2160 -> "4K"
                 c.bestHeight >= 1080 -> "FHD"
                 c.bestHeight >= 720 -> "HD"
@@ -237,6 +261,15 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             heart.setImageResource(if (liked) R.drawable.ic_liked else R.drawable.ic_heart)
             heart.setColorFilter(if (liked) mint else muted)
             heart.contentDescription = if (liked) tr("Из избранного", "Remove from favourites") else tr("В избранное", "Add to favourites")
+        }
+    }
+
+    // A signal or translation update leaves the list and scroll position unchanged.
+    fun refreshVisible(grid: GridView, titles: Boolean = false) {
+        if (grid.visibility != View.VISIBLE) return
+        for (i in 0 until grid.childCount) {
+            val tile = grid.getChildAt(i) as? Tile ?: continue
+            if (titles) tile.updateTitle() else tile.updateSignal()
         }
     }
 

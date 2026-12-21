@@ -40,6 +40,15 @@ https://github.com/Free-TV/IPTV
 Kodinerds IPTV · regional and public TV links
 https://github.com/jnk22/kodinerds-iptv
 
+Additional public stream references
+Kringvarp Føroya · international edition
+https://kvf.fo/netvarp
+TDTChannels · LaQuay, Apache 2.0
+https://github.com/LaQuay/TDTChannels
+Australian and New Zealand TV directories · Matt Huisman
+https://www.matthuisman.nz/2017/07/australia-iptv-epg-files.html
+https://i.mjh.nz/nz/
+
 World map · Natural Earth, 1:110m, public domain
 https://www.naturalearthdata.com/
 
@@ -90,7 +99,11 @@ The Unlicense • https://unlicense.org/
 Программа передач
 -----------------
 EPG.today — https://epg.today/free?lang=ru
-EPGX — https://epg.iptvx.one/
+EPGX — https://epgx.net/
+TDTChannels — https://github.com/LaQuay/TDTChannels
+IPTV Italia — https://github.com/Nanobuo/iptv-italia
+ngrch/iptv — https://github.com/ngrch/iptv
+New Zealand — https://www.matthuisman.nz/2016/10/freeview-nz-xmltv-epg.html
 EPGShare — https://epgshare01.online/epgshare01/
 Wanwei EPG — https://epg.wwwsta.com/en/docs/
 Open-EPG — https://www.open-epg.com/app/guides.php

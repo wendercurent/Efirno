@@ -9,6 +9,20 @@ import java.util.concurrent.Executors
 
 enum class Signal { UNKNOWN, CHECKING, RESPONDS, VIDEO, FAILED }
 
+internal fun channelSignal(results: List<Signal>, checking: Boolean): Signal = when {
+    Signal.VIDEO in results -> Signal.VIDEO
+    Signal.RESPONDS in results -> Signal.RESPONDS
+    checking -> Signal.CHECKING
+    Signal.UNKNOWN in results -> Signal.UNKNOWN
+    else -> Signal.FAILED
+}
+
+internal fun probeCandidates(ordered: List<Source>): List<Source> {
+    val unique = ordered.distinctBy { it.url }
+    val hosts = unique.distinctBy { it.url.substringAfter("://").substringBefore("/").lowercase() }
+    return (hosts + unique).distinctBy { it.url }.take(3)
+}
+
 object ManifestProbe {
     fun identifiesVideo(data: ByteArray, size: Int): Boolean {
         if (size <= 0) return false
@@ -20,17 +34,31 @@ object ManifestProbe {
             (body.length > 8 && body.substring(4, 8) == "ftyp")
     }
 
-    internal fun childPlaylistOrSegment(text: String): String? {
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        if (!text.trimStart('\uFEFF', ' ', '\n', '\r', '\t').startsWith("#EXTM3U")) return null
-        val entries = lines.filterNot { it.startsWith('#') || it.startsWith('\uFEFF') }
-        if (entries.isEmpty()) return null
-        if ("#EXT-X-STREAM-INF" in text) {
-            val video = lines.indexOfFirst { it.startsWith("#EXT-X-STREAM-INF:") && "RESOLUTION=" in it }
-            return if (video < 0) entries.first() else lines.drop(video + 1).firstOrNull { !it.startsWith('#') }
+    internal fun childPlaylistOrSegment(text: String) = children(text).firstOrNull()
+
+    private val videoCodec = Regex("avc[13]|hevc|hev1|hvc1|vp0?9|av01|dvhe",RegexOption.IGNORE_CASE)
+
+    internal fun children(text: String): List<String> {
+        val body = text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
+        if (!body.startsWith("#EXTM3U")) return emptyList()
+        val lines = body.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        if ("#EXT-X-STREAM-INF" in body) {
+            var info: String? = null
+            val variants = mutableListOf<Pair<String,Boolean>>()
+            for (line in lines) {
+                if (line.startsWith("#EXT-X-STREAM-INF:")) info = line
+                if (line.startsWith('#')) continue
+                val tags = info ?: continue
+                variants.add(line to ("RESOLUTION=" in tags || videoCodec.containsMatchIn(tags)))
+                info = null
+            }
+            val video = variants.filter { it.second }.ifEmpty { variants }
+            return video.map { it.first }.distinct().take(2)
         }
-        // The very last part may still be propagating across the broadcaster's CDN.
-        return entries[(entries.size - 2).coerceAtLeast(0)]
+        // Prefer a complete segment behind the live edge. Another may still
+        // be available when one CDN object has expired.
+        val entries = lines.filterNot { it.startsWith('#') }
+        return listOfNotNull(entries.getOrNull(entries.size-2),entries.lastOrNull()).distinct()
     }
 
     internal fun isFragment(data: ByteArray, encrypted: Boolean = false): Boolean {
@@ -46,6 +74,7 @@ object ManifestProbe {
         val deadline = System.nanoTime() + 8000000000L
         fun sample(start: URL, fragment: Boolean): Pair<URL, ByteArray>? {
             var url = start
+            var range = fragment
             repeat(4) {
                 val left = (deadline - System.nanoTime()) / 1000000L
                 if (left <= 0 || !Importer.usable(url.toString()) || Thread.currentThread().isInterrupted) return null
@@ -56,16 +85,20 @@ object ManifestProbe {
                 conn.useCaches = false
                 conn.setRequestProperty("User-Agent", source.agent.ifEmpty { APP_USER_AGENT })
                 if (source.referer.isNotEmpty()) conn.setRequestProperty("Referer", source.referer)
-                if (fragment) conn.setRequestProperty("Range", "bytes=0-2047")
+                if (range) conn.setRequestProperty("Range", "bytes=0-2047")
                 try {
                     val status = conn.responseCode
                     if (status in listOf(301, 302, 303, 307, 308)) {
                         url = URL(url, conn.getHeaderField("Location") ?: return null)
                         return@repeat
                     }
+                    if (range && status in listOf(400,416)) {
+                        range = false
+                        return@repeat
+                    }
                     if (status !in 200..299) return null
                     conn.inputStream.use { input ->
-                        val buf = ByteArray(if (fragment) 2048 else 8192)
+                        val buf = ByteArray(if (fragment) 2048 else 32768)
                         var n = 0
                         while (n < buf.size && System.nanoTime() < deadline) {
                             val count = input.read(buf, n, buf.size - n)
@@ -84,20 +117,24 @@ object ManifestProbe {
             }
             return null
         }
-        var url = URL(source.url)
-        repeat(3) {
+        fun probe(url: URL, depth: Int): Boolean {
             val (finalUrl, data) = sample(url, false) ?: return false
             if (!identifiesVideo(data, data.size)) return false
             val manifest = String(data, Charsets.UTF_8)
             if ("#EXTM3U" !in manifest) return true
-            val next = URL(finalUrl, childPlaylistOrSegment(manifest) ?: return false)
-            if ("#EXT-X-STREAM-INF" !in manifest) {
-                val bytes = sample(next, true)?.second ?: return false
-                return isFragment(bytes, "#EXT-X-KEY:METHOD=AES-128" in manifest)
+            val master = "#EXT-X-STREAM-INF" in manifest
+            if (master && depth >= 2) return false
+            return children(manifest).any { child ->
+                try {
+                    val next = URL(finalUrl,child)
+                    if (master) probe(next,depth+1)
+                    else sample(next,true)?.second?.let {
+                        isFragment(it,"#EXT-X-KEY:METHOD=AES-128" in manifest)
+                    } == true
+                } catch (_: java.io.IOException) { false }
             }
-            url = next
         }
-        return false
+        return probe(URL(source.url),0)
     }
 }
 
@@ -106,9 +143,15 @@ class StreamHealth(private val change: () -> Unit) {
     private val cache = ConcurrentHashMap<String, Result>()
     private val pool = Executors.newFixedThreadPool(3)
     private val main = Handler(Looper.getMainLooper())
-    private val recent = mutableMapOf<String, Long>()
     private val checking = mutableSetOf<String>()
-    private val notify = Runnable { change() }
+    private var notificationPending = false
+    private val notify = Runnable { notificationPending = false; change() }
+
+    private fun queueChange(delay: Long) {
+        if (notificationPending) return
+        notificationPending = true
+        main.postDelayed(notify,delay)
+    }
     var running = false
         private set
     var completed = 0
@@ -123,27 +166,38 @@ class StreamHealth(private val change: () -> Unit) {
         return if (System.currentTimeMillis() - r.time in 0..ttl.toLong()) r.status else Signal.UNKNOWN
     }
 
-    fun signal(c: Channel): Signal {
-        var good = false
-        var unknown = false
-        for (src in c.sources) when (signal(src)) {
-            Signal.VIDEO -> return Signal.VIDEO
-            Signal.RESPONDS -> good = true
-            Signal.UNKNOWN -> unknown = true
-            else -> Unit
-        }
-        return when {
-            good -> Signal.RESPONDS
-            c.id in checking -> Signal.CHECKING
-            unknown && System.currentTimeMillis() - (recent[c.id] ?: 0L) !in 0L..120000L -> Signal.UNKNOWN
-            else -> Signal.FAILED
+    fun checking(c: Channel) = c.id in checking
+
+    fun signal(c: Channel): Signal = if (c.sources.size == 1) {
+        val result = signal(c.sources.first())
+        if (result != Signal.VIDEO && result != Signal.RESPONDS && checking(c)) Signal.CHECKING else result
+    } else channelSignal(c.sources.map(::signal),checking(c))
+
+    // Probe at most one alternative while the player is still starting. Never probe the
+    // URL that is already being opened by the decoder, or queue old channel switches.
+    private val backup = Executors.newSingleThreadExecutor()
+    @Volatile private var switchId = 0
+    fun cancelBackup() { switchId++ }
+    fun checkBackup(c: Channel, source: Source, ready: () -> Unit) {
+        if (c.restricted || backup.isShutdown || checking(c)) return
+        val ticket = ++switchId
+        val previous = cache[source.url]
+        backup.execute {
+            if (ticket != switchId || backup.isShutdown) return@execute
+            val ok = runCatching { ManifestProbe.responds(source) }.getOrDefault(false)
+            if (ticket == switchId && ok) main.post {
+                if (ticket != switchId || backup.isShutdown) return@post
+                val result = Result(Signal.RESPONDS)
+                if (previous == null) cache.putIfAbsent(source.url,result)
+                else if (signal(source) != Signal.VIDEO) cache.replace(source.url,previous,result)
+                ready()
+            }
         }
     }
 
     fun mark(s: Source, status: Signal) {
         cache[s.url] = Result(status)
-        main.removeCallbacks(notify)
-        main.postDelayed(notify, 150)
+        queueChange(150)
     }
 
     fun priority(s: Source) = when (signal(s)) {
@@ -167,37 +221,39 @@ class StreamHealth(private val change: () -> Unit) {
         for (c in targets) {
             checking.add(c.id)
             pool.execute {
-                val candidates = c.sources.sortedBy(::priority).distinctBy { it.url.substringAfter("://").substringBefore("/") }.take(3)
+                val candidates = probeCandidates(c.sources.sortedBy(::priority))
                 for (s in candidates) {
                     if (pool.isShutdown || ticket != batch) break
                     if (signal(s) == Signal.VIDEO && !force) break
                     val prev = cache[s.url]
                     val ok = runCatching { ManifestProbe.responds(s) }.getOrDefault(false)
                     if (ticket == batch && signal(s) != Signal.VIDEO) {
-                        val result = Result(if (ok) Signal.RESPONDS else Signal.FAILED)
+                        val result = Result(when {
+                            !ok -> Signal.FAILED
+                            signal(s) == Signal.VIDEO -> Signal.VIDEO
+                            else -> Signal.RESPONDS
+                        })
                         if (prev == null) cache.putIfAbsent(s.url, result) else cache.replace(s.url, prev, result)
                     }
                     if (ok) break
                 }
                 main.post {
                     if (pool.isShutdown || ticket != batch) return@post
-                    recent[c.id] = System.currentTimeMillis()
                     checking.remove(c.id)
                     completed++
                     running = checking.isNotEmpty()
                     if (--left == 0) finish?.invoke()
-                    if (!main.hasCallbacksCompat(notify)) main.postDelayed(notify, 350)
+                    queueChange(350)
                 }
             }
         }
         change()
     }
 
-    private fun Handler.hasCallbacksCompat(r: Runnable): Boolean =
-        if (android.os.Build.VERSION.SDK_INT >= 29) hasCallbacks(r) else false
-
     fun close() {
         batch++
+        cancelBackup()
+        backup.shutdownNow()
         pool.shutdownNow()
         main.removeCallbacksAndMessages(null)
     }

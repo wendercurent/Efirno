@@ -48,9 +48,63 @@ private object ModernHttp {
     }
 }
 
-internal class Reception(context: Context) {
+internal class Reception(private val context: Context) {
+    private val cache = mutableMapOf<String,PlaybackRecord>()
+    private var network = "other"
+    private var recordsLoaded = false
+    fun updateNetwork() {
+        val type = runCatching {
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+            val cap = cm.getNetworkCapabilities(cm.activeNetwork)
+            when {
+                cap?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true -> "wifi"
+                cap?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)==true -> "mobile"
+                cap?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)==true -> "lan"
+                else -> "other"
+            }
+        }.getOrDefault("other")
+        if (type != network) { cache.clear(); recordsLoaded=false; network=type }
+    }
+    fun networkLabel() = when(network) {
+        "wifi" -> "Wi-Fi"
+        "mobile" -> tr("Мобильная сеть","Mobile")
+        "lan" -> "Ethernet"
+        else -> tr("Текущая сеть","Current network")
+    }
+    fun record(c: Channel): PlaybackRecord? {
+        if (c.restricted) return null
+        if (!recordsLoaded) {
+            val prefix = "device.$network."
+            for ((key,value) in prefs.all) {
+                if (key.startsWith(prefix) && value is String)
+                    cache[key.removePrefix(prefix)] = PlaybackRecord.decode(value)
+            }
+            recordsLoaded = true
+        }
+        return cache[c.id]
+    }
+    fun confirmed(c: Channel, now: Long) = record(c)?.confirmed(now)==true
+    fun save(c: Channel, success: Boolean, delay: Long, height: Int) {
+        if (c.restricted) return
+        val now = System.currentTimeMillis()
+        val r = record(c) ?: PlaybackRecord()
+        val next = if (success) r.started(now,delay,height) else r.failed(now)
+        cache[c.id]=next
+        prefs.edit().putString("device.$network.${c.id}",next.encode()).apply()
+    }
+    fun tested(c: Channel, delay:Long, height:Int) {
+        if (c.restricted) return
+        prefs.edit().putString("test.$network.${c.id}",PlaybackRecord(System.currentTimeMillis(),delay,height).encode()).apply()
+    }
+    fun frame(c: Channel): PlaybackRecord? = if (c.restricted) null else
+        prefs.getString("test.$network.${c.id}",null)?.let(PlaybackRecord::decode)
+    fun reset() {
+        cache.clear()
+        prefs.edit().clear().apply()
+    }
+
     private val prefs = context.getSharedPreferences("reception",0)
-    private fun Source.id() = url.hashCode().toString()
+    private fun Source.id() = network + url.hashCode().toString()
     private fun fresh(stamp: Long, ttl: Long) = stamp > 0 && System.currentTimeMillis() - stamp in 0..ttl
     fun priority(s: Source): Int {
         val id = s.id()
@@ -101,3 +155,8 @@ internal class Journey(context: Context) {
     }
     fun clear() { prefs.edit().clear().apply() }
 }
+
+// Prefer a different source on startup. A running stream or a single source
+// gets one reconnect, including when a full startup timeout has elapsed.
+internal fun reconnect(transient: Boolean, recovered: Boolean, rendered: Boolean, onlyChoice: Boolean) =
+    transient && !recovered && (rendered || onlyChoice)

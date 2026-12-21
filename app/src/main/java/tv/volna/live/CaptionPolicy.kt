@@ -32,7 +32,7 @@ internal class CaptionSignal {
 }
 
 internal fun captionLanguage(code: String?): String {
-    val tag = code.orEmpty().substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
+    val tag = code.orEmpty().trim().substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
     return when(tag) {
         "und", "zxx", "mul" -> ""
         "rus" -> "ru"
@@ -60,4 +60,52 @@ internal fun captionRank(language: String, preferred: String, embeddedCc: Boolea
     !embeddedCc -> 2
     language.isNotEmpty() -> 3
     else -> 4
+}
+
+internal fun captionSource(voice: String?, override: String, track: String?) =
+    captionLanguage(voice ?: override.ifBlank { track })
+
+/** At most one translation in flight and one pending update. Only a growing
+ * speech hypothesis may keep its own translated prefix while waiting. */
+internal class CaptionLines {
+    private var current = ""
+    private var job = ""
+    private var expired = false
+    private var accepted = ""
+    private var result = ""
+    private var growing = false
+
+    private fun matches(value: String) = value.isNotEmpty() &&
+        (current == value || growing && current.startsWith("$value "))
+
+    fun offer(original: String, speech: Boolean): String? {
+        current = original
+        growing = speech
+        if (job.isNotEmpty() && !matches(job)) expired = true
+        if (!matches(accepted)) { accepted = ""; result = "" }
+        return next()
+    }
+
+    private fun next(): String? {
+        if (job.isNotEmpty() || current.isEmpty() || current == accepted) return null
+        expired = false
+        job = current
+        return job
+    }
+
+    fun complete(value: String): String? {
+        if (!expired && matches(job)) {
+            accepted = job
+            result = value
+        }
+        job = ""
+        return next()
+    }
+
+    val translated get() = result.isNotBlank()
+    fun text(dual: Boolean) = when {
+        !translated -> current
+        dual && current != result -> "$current\n$result"
+        else -> result
+    }
 }

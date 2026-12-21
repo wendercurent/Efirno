@@ -11,6 +11,15 @@ class UpgradeTest {
         listOf(Source("https://a.example/one.m3u8"),Source("https://a.example/two.m3u8"),
             Source("https://b.example/three.m3u8")))
 
+    @Test fun stableUpdateIsOfferedToBothPublishedAndLocalBuilds() {
+        val stable = "v2.5.0"
+        assertTrue(Updates.newer(stable, "2.2.0"))
+        assertTrue(Updates.newer(stable, "2.3.0-beta.3"))
+        assertTrue(Updates.newer(stable, "2.5.0-beta.1"))
+        assertFalse(Updates.newer(stable, "2.5.0"))
+        assertFalse(Updates.newer("v2.5.0-beta.1", "2.5.0"))
+    }
+
     @Test fun rememberedPlaybackWinsUnlessFailedAndRetriesUseOtherHosts() {
         val last = sample.sources[1].url
         assertEquals(1,preferredSource(sample, emptySet(),last,0) { Signal.UNKNOWN })
@@ -55,7 +64,9 @@ class UpgradeTest {
     }
 
     @Test fun guideMatchesForeignIdsAndAddsOnlyUnoccupiedTime() {
-        assertTrue(Guide.sources("UK").single().endsWith("unitedkingdom.xml.gz"))
+        val uk = Guide.sources("UK")
+        assertTrue(uk.first().endsWith("unitedkingdom.xml.gz"))
+        assertTrue(uk.drop(1).any { it.endsWith("epg_ripper_UK1.xml.gz") })
         assertTrue(Guide.sources("RU").size > 1)
         assertTrue(Guide.sources("../foo").isEmpty())
         val xml = """<tv><channel id="one.uk"><display-name>Other</display-name></channel>

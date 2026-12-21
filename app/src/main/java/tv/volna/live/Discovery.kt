@@ -59,11 +59,13 @@ object Geography {
 }
 
 enum class Shelf(private val ru: String) {
-    RECENT("Недавно смотрели"), LIVE("Сейчас в эфире"), STARTED("Только началось"),
+    PICKS("Для вас"), DEVICE("Работает у меня"), RECENT("Недавно смотрели"), LIVE("Сейчас в эфире"), STARTED("Только началось"),
     SOON("Скоро в эфире"), HOUR("Закончится за час"), LOCAL("Рядом с вами"),
     MOVIES("Кино и сериалы"), POPULAR("В центре внимания");
 
     val title get() = tr(ru, when (this) {
+        PICKS -> "For you"
+        DEVICE -> "Works for me"
         RECENT -> "Recently watched"
         LIVE -> "Live now"
         STARTED -> "Just started"

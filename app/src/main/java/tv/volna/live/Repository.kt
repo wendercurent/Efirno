@@ -12,10 +12,16 @@ import javax.crypto.spec.PBEKeySpec
 internal const val APP_USER_AGENT = "Efirno/${BuildConfig.VERSION_NAME} Android"
 
 class Repository(private val context: Context) {
-    private val saved = File(context.filesDir, "catalog-v5.gz")
+    private val saved = File(context.filesDir, "catalog-v6.gz")
     private val prefs = context.getSharedPreferences("catalog", 0)
 
-    fun load(): List<Channel> {
+    fun load(): List<Channel> = local() + personal.channels()
+
+    internal val personal = PersonalFiles(context)
+    val version get() = prefs.getLong("version",0L)
+    val lastCheck get() = prefs.getLong("checked",0L)
+
+    private fun local(): List<Channel> {
         if (saved.isFile) {
             try { return CatalogFile.read(saved.inputStream()) }
             catch (_: Exception) { saved.delete() }
@@ -24,13 +30,41 @@ class Repository(private val context: Context) {
     }
 
     fun due(): Boolean {
-        val installed = context.packageManager.getPackageInfo(context.packageName, 0).firstInstallTime
-        val last = if (saved.isFile) saved.lastModified() else installed
         val now = System.currentTimeMillis()
-        return now - last > 2 * 86400000L && now - prefs.getLong("attempt", 0) > 3600000L
+        return now - lastCheck !in 0L until 21600000L && now - prefs.getLong("attempt",0) !in 0L until 900000L
     }
 
-    private fun download(url: String, dest: File) {
+    private fun signedRefresh(): List<Channel>? {
+        val base = "https://github.com/wendercurent/Efirno-Catalog/releases"
+        val index = File.createTempFile("catalog", ".idx",context.cacheDir)
+        val part = File(context.filesDir,"verified.part")
+        try {
+            download("$base/latest/download/catalog.idx",index,2048)
+            val lines = index.readLines()
+            require(lines.size == 2)
+            val key = java.security.KeyFactory.getInstance("RSA").generatePublic(
+                java.security.spec.X509EncodedKeySpec(context.assets.open("catalog.pub").use { it.readBytes() }))
+            val snapshot = signedIndex(lines[0],android.util.Base64.decode(lines[1],0),key,maxOf(1797802594L,version))
+            val unchanged = if (saved.isFile) {
+                saved.length() == snapshot.size.toLong() && snapshot.matches(saved.readBytes())
+            } else {
+                context.assets.open("catalog.bin").use { snapshot.matches(it.readBytes()) }
+            }
+            if (unchanged) {
+                prefs.edit().putLong("version",snapshot.version).putLong("checked",System.currentTimeMillis()).apply()
+                return null
+            }
+            download("$base/download/r${snapshot.version}/catalog.bin",part,snapshot.size)
+            check(snapshot.matches(part.readBytes()))
+            val rows = CatalogFile.read(part.inputStream())
+            require(rows.size >= 2000 && rows.all { c -> c.sources.isNotEmpty() && c.sources.all { Importer.usable(it.url) } })
+            check(part.renameTo(saved))
+            prefs.edit().putLong("version",snapshot.version).putLong("checked",System.currentTimeMillis()).commit()
+            return rows + personal.channels()
+        } finally { part.delete(); index.delete() }
+    }
+
+    private fun download(url: String, dest: File, cap: Int = 32 * 1024 * 1024) {
         val connection = URL(url).openConnection() as HttpURLConnection
         connection.connectTimeout = 10000
         connection.readTimeout = 18000
@@ -45,7 +79,7 @@ class Repository(private val context: Context) {
                         val n = input.read(bytes)
                         if (n < 0) break
                         size += n
-                        require(size <= 32 * 1024 * 1024)
+                        require(size <= cap)
                         out.write(bytes, 0, n)
                     }
                     require(size > 0)
@@ -54,8 +88,10 @@ class Repository(private val context: Context) {
         } finally { connection.disconnect() }
     }
 
-    fun refresh(): List<Channel> = synchronized(Repository::class.java) {
+    // A verified, identical snapshot needs no reparse or UI update.
+    fun refresh(direct: Boolean = false): List<Channel>? = synchronized(Repository::class.java) {
         prefs.edit().putLong("attempt", System.currentTimeMillis()).apply()
+        if (!direct) return@synchronized signedRefresh()
         val tmp = File(context.cacheDir, "update").apply { mkdirs() }
         val fresh = File(context.filesDir, "catalog.part")
         try {
@@ -98,7 +134,9 @@ class Repository(private val context: Context) {
             require(channels.size > 2000 && channels.any { it.country == "RU" })
             CatalogFile.write(channels, fresh)
             check(fresh.renameTo(saved))
-            channels
+            File(context.filesDir, "catalog-v5.gz").delete()
+            prefs.edit().putLong("checked",0L).apply()
+            channels + personal.channels()
         } finally {
             fresh.delete()
             tmp.listFiles()?.forEach { it.delete() }

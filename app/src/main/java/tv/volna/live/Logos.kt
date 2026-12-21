@@ -92,12 +92,18 @@ class Logos(context: Context) {
         })
     }
 
-    fun poster(view: ImageView, url: String) {
+    fun trim() {
+        memory.resize((if (Performance.light) 1 else if (Performance.mode==Power.FULL) 6 else 4)*1024*1024)
+        if (Performance.pressure) memory.evictAll()
+    }
+
+    fun poster(view: ImageView, url: String, onImage: ((Bitmap)->Unit)? = null) {
+        if (Performance.light) return
         if (!url.startsWith("https://")) return
         view.tag = url
         io.execute {
             val art = runCatching { fetch(url) }.getOrNull() ?: return@execute
-            ui.post { if (view.tag == url) view.setImageBitmap(art.image) }
+            ui.post { if (view.tag == url && !Performance.light) { view.setImageBitmap(art.image); onImage?.invoke(art.image) } }
         }
     }
 

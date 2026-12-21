@@ -57,15 +57,42 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
     internal var onEvidence: () -> Unit = {}
     private val models = SpeechModels.get(context)
     internal val mode get() = prefs.getInt("speech.mode",0)
-    internal val selectedModel get() = models.find(pref("speech.model")) ?: models.find(prefs.getString("speech.model",""))
-    private val useVoice get() = mode > 0 && selectedModel != null && (mode == 2 || !signal.confirmed)
+    internal val log = CaptionLog()
+    private var detected: SpeechModel? = null
+    private var attempted = false
+    internal var detection = ""
+        private set
+    internal val selectedModel get() = detected?.takeIf { models.installed(it) } ?: models.find(pref("speech.model")) ?: models.find(prefs.getString("speech.model",""))
+    private var bitmapTrack = false
+    private val useVoice get() = mode > 0 && selectedModel != null &&
+        (mode == 2 || !signal.confirmed || bitmapTrack && target.isNotBlank())
+    internal val from get() = captionLanguage(pref("cc.from"))
+    internal val source get() = captionSource(if (useVoice && !speechFailed) selectedModel?.lang else null,
+        from,active?.language ?: available().firstOrNull { it.selected }?.language)
+    internal val needsText get() = bitmapTrack && !useVoice
+    internal val dual get() = prefs.getBoolean("cc.dual",false)
+    internal val listening get() = useVoice && !speechFailed
+    internal val listeningFailed get() = speechFailed
+    internal var problem = ""
+        private set
+    private var lines = CaptionLines()
+    private var retryAt = 0L
+    private val translationTimeout = Runnable { unavailable() }
+    internal fun translateFrom(language: String) {
+        prefs.edit().putString(key("cc.from"),language).apply()
+        refreshTranslation()
+    }
+    internal fun refreshTranslation() {
+        resetTranslation()
+        update()
+        translateCurrent()
+    }
     private var voice = ""
     private var speechFailed = false
-    private val clearSpeech = Runnable { voice = ""; generation++; update(false) }
+    private val clearSpeech = Runnable { voice = ""; update(false); translateCurrent() }
     internal val audio = SpeechAudio(context, { value ->
         if (engine != null && useVoice && enabled) {
             voice = value
-            generation++
             main.removeCallbacks(clearSpeech)
             main.postDelayed(clearSpeech,4200)
             update(false)
@@ -74,13 +101,16 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
     }, { reason ->
         speechFailed = true
         notifyUser(reason)
-        update()
+        refreshTranslation()
     })
     internal fun forChannel(channel: Channel?) {
-        channelKey = channel?.takeUnless { it.restricted }?.id.orEmpty()
+        val next = channel?.takeUnless { it.restricted }?.id.orEmpty()
+        if (next != channelKey || next.isEmpty()) log.clear()
+        channelKey = next
         enabled = prefs.getBoolean(key("cc"),prefs.getBoolean("cc",false))
     }
     internal fun refreshVoice() {
+        clearDetection()
         speechFailed = false
         audio.listen(null)
         voice = ""
@@ -89,6 +119,12 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
         translateCurrent()
     }
     internal fun useModel(model: SpeechModel, newMode: Int) {
+        clearDetection()
+        attempted = engine != null
+        if (model != selectedModel) {
+            voice = ""
+            main.removeCallbacks(clearSpeech)
+        }
         prefs.edit().putString("speech.model",model.id).putString(key("speech.model"),model.id)
             .putInt("speech.mode",newMode).putBoolean("cc",true).apply()
         speechFailed = false
@@ -96,17 +132,15 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
     }
     internal fun setMode(value: Int) {
         prefs.edit().putInt("speech.mode",value).apply()
-        if (value > 0) select(true)
-        refreshVoice()
+        select(enabled || value > 0)
     }
 
-    private var generation = 0
     private var warned = false
     private var chosen: Track? = null
     private var active: Track? = null
     private var lastCues = emptyList<Cue>()
     private val signal = CaptionSignal()
-    private val expiry = Runnable { signal.expire(); update() }
+    private val expiry = Runnable { signal.expire(); update(); translateCurrent() }
     private var enabled = prefs.getBoolean("cc",false)
     val preferred get() = captionLanguage(pref("cc.lang"))
     val target get() = captionLanguage(pref("cc.target"))
@@ -177,7 +211,51 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
         select(enabled || language.isNotBlank())
     }
 
-    override fun onTracksChanged(tracks: Tracks) = chooseTrack()
+    private fun clearDetection() {
+        audio.cancelIdentification()
+        detected = null
+        detection = ""
+        attempted = false
+    }
+
+    private fun detectLanguage() {
+        if (attempted || channelKey.isEmpty() || !prefs.getBoolean("speech.detect",false)) return
+        val track = engine?.currentTracks?.groups?.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected } ?: return
+        val index = (0 until track.length).firstOrNull { track.isTrackSelected(it) } ?: return
+        attempted = true
+        val lang = captionLanguage(track.getTrackFormat(index).language)
+        val available = models.list.filter { models.installed(it) }.sortedBy { it.heavy }
+        val current = selectedModel
+        fun use(language: String?) {
+            val match = available.firstOrNull { it.lang == language }
+            detected = if (current?.lang == language) current else match
+            detection = when {
+                language.isNullOrBlank() -> tr("Язык не определён. Оставлена выбранная модель.","Unsure of language. Keeping the selected model.")
+                detected == null -> languageName(language) + tr(" · нужна модель речи"," · speech model needed")
+                else -> tr("Язык речи · ","Spoken language · ") + languageName(language)
+            }
+            voice = ""
+            notifyUser(detection)
+        }
+        if (lang.isNotBlank()) { use(lang); return }
+        val choices = available.filter { !it.heavy && it.sampleRate == 16000 }.distinctBy { it.lang }
+        if (choices.size < 2) {
+            detection = tr("Без метки нужны две лёгкие модели","Two light models needed for unlabelled audio")
+            return
+        }
+        detection = tr("Определяем язык по звуку…","Identifying speech…")
+        notifyUser(detection)
+        voice = ""
+        audio.identify(choices) { result ->
+            use(result)
+            refreshTranslation()
+        }
+    }
+
+    override fun onTracksChanged(tracks: Tracks) {
+        chooseTrack()
+        if (!attempted && enabled && listening) update()
+    }
 
     private fun chooseTrack() {
         val player = engine ?: return
@@ -215,16 +293,22 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
         else if (hadContent) main.postDelayed(expiry,CaptionSignal.SILENCE_MS)
         // Keep tracking the native rendition during forced ASR without replacing
         // live speech or invalidating an outstanding translation of that speech.
-        if (mode == 2 && selectedModel != null && !speechFailed) return
-        generation++
+        if (valid.isNotEmpty()) bitmapTrack = valid.any { it.text.isNullOrBlank() }
+        if (listening) return
         update(hadSignal != signal.confirmed)
         translateCurrent()
     }
 
     private fun update(notify: Boolean = true) {
         val listen = engine != null && enabled && useVoice && !speechFailed
-        audio.listen(if (listen) selectedModel else null)
-        if (!listen) voice = ""
+        if (listen) detectLanguage() else if (audio.identifying) clearDetection()
+        // Wait for the audio language tag before warming up a possibly wrong native model.
+        val waitingForTracks = !attempted && channelKey.isNotEmpty() && prefs.getBoolean("speech.detect",false)
+        audio.listen(if (listen && !waitingForTracks && !audio.identifying) selectedModel else null)
+        if (!listen) {
+            voice = ""
+            main.removeCallbacks(clearSpeech)
+        }
         val value = visibleCues()
         credit.visibility = View.GONE
         overlay.visibility = if (value.isNotEmpty()) View.VISIBLE else View.INVISIBLE
@@ -240,56 +324,108 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
     }
 
     private fun translateCurrent() {
-        val token = generation
-        if (!enabled || target.isBlank() || warned) return
+        val to = target
         val cues = visibleCues()
-        if (cues.isEmpty() || cues.any { it.text.isNullOrBlank() }) return
-        val source = if (speaking) selectedModel?.lang else active?.language
-            ?: available().firstOrNull { it.selected }?.language
-        if (source.isNullOrBlank()) { unavailable(); return }
-        if (source == target) return
-        val original = cues.joinToString("\n") { it.text.toString() }
-        fun display(result: String) {
-            if (generation == token && enabled && engine != null) {
-                val text = if (prefs.getBoolean("cc.dual",false)) "$original\n$result" else result
-                if (offline != null) credit.visibility = View.VISIBLE
-                overlay.setCues(listOf(cues.first().buildUpon().setText(text).build()))
-            }
+        if (channelKey.isNotEmpty() && cues.isNotEmpty() && cues.all { !it.text.isNullOrBlank() })
+            log.record(cues.joinToString("\n") { it.text.toString() },"",speaking,System.currentTimeMillis())
+        if (!enabled || to.isBlank() || cues.isEmpty()) {
+            lines.offer("",false)
+            return
         }
-        if (pair != source + target) {
-            if (Build.VERSION.SDK_INT >= 31) translation?.close()
-            translation = null
-            offline?.close()
-            offline = null
-            pair = source + target
-            if (Languages.shared.supports(source,target)) {
-                offline = Languages.shared.translator(source,target) ?: return unavailable()
+        if (cues.any { it.text.isNullOrBlank() }) {
+            lines.offer("",false)
+            explain(tr("Субтитры в виде картинок. Выберите распознавание речи.",
+                "These are picture subtitles. Choose speech recognition."))
+            return
+        }
+        val from = source
+        if (from.isBlank()) {
+            lines.offer("",false)
+            explain(tr("Укажите язык оригинала в настройках субтитров.",
+                "Set the original language in subtitle settings."))
+            return
+        }
+        if (from == to) {
+            lines.offer("",false)
+            explain(tr("Языки совпадают. Показан оригинал.","Languages match. Showing the original."))
+            return
+        }
+        if (android.os.SystemClock.elapsedRealtime() < retryAt) return
+        if (pair != from + to) {
+            resetTranslation()
+            pair = from + to
+            if (Languages.shared.supports(from,to)) {
+                offline = Languages.shared.translator(from,to) ?: return unavailable()
             } else if (Build.VERSION.SDK_INT >= 31) {
                 val service = CaptionTranslation(context,::unavailable)
                 translation = service
-                service.start(source,target)
-                main.postDelayed({ if (translation === service && !service.ready) unavailable() },8000)
-            } else { unavailable(); return }
+                service.start(from,to)
+                if (translation !== service) return
+            } else return unavailable()
         }
+        val text = cues.joinToString("\n") { it.text.toString() }
+        val request = lines.offer(text,speaking)
+        displayTranslation()
+        if (request != null) submit(request)
+    }
+
+    private fun displayTranslation() {
+        if (!lines.translated || !enabled || engine == null) return
+        val first = visibleCues().firstOrNull() ?: return
+        credit.visibility = if (offline != null) View.VISIBLE else View.GONE
+        // Let the overlay lay out both lines even if a WebVTT cue specified
+        // a single-line position at the bottom of the picture.
+        val cue = if (dual) Cue.Builder() else first.buildUpon()
+        overlay.setCues(listOf(cue.setText(lines.text(dual)).build()))
+    }
+
+    private fun submit(original: String) {
+        val session = lines
+        fun done(value: String) {
+            if (session !== lines) return
+            main.removeCallbacks(translationTimeout)
+            if (value.isBlank()) return unavailable()
+            problem = ""
+            val next = session.complete(value)
+            if (channelKey.isNotEmpty() && next == null && session.translated)
+                log.record(original,value,speaking,System.currentTimeMillis())
+            displayTranslation()
+            if (next != null) submit(next)
+        }
+        main.postDelayed(translationTimeout,8000)
         val model = offline
-        if (model != null) model.translate(original)
-            .addOnSuccessListener { display(it) }
-            .addOnFailureListener { if (token == generation && offline === model) unavailable() }
-        else translation?.translate(original,::display)
+        if (model != null) {
+            model.translate(original).addOnSuccessListener { done(it) }
+                .addOnFailureListener { if (session === lines) unavailable() }
+        } else translation?.translate(original,::done)
+    }
+
+    private fun explain(message: String) {
+        problem = message
+        if (!warned) notifyUser(message)
+        warned = true
     }
 
     private fun unavailable() {
-        if (warned) return
+        val missing = listOf(source,target).filter { it in Languages.codes && it !in Languages.shared.installed }
+        val message = if (missing.isEmpty()) tr("Не удалось перевести. Показан оригинал.",
+            "Could not translate. Showing the original.")
+        else tr("Скачайте в настройках субтитров · ","Download in subtitle settings · ") +
+            missing.joinToString { languageName(it) }
+        val alreadyWarned = warned
         resetTranslation()
-        warned = true
+        warned = alreadyWarned
+        retryAt = android.os.SystemClock.elapsedRealtime() + 15000L
         update()
-        notifyUser(tr("Перевод недоступен. Оставлены исходные субтитры",
-            "Translation unavailable. Showing original subtitles"))
+        explain(message)
     }
 
     private fun resetTranslation() {
-        generation++
+        main.removeCallbacks(translationTimeout)
+        lines = CaptionLines()
         warned = false
+        problem = ""
+        retryAt = 0L
         if (Build.VERSION.SDK_INT >= 31) translation?.close()
         translation = null
         offline?.close()
@@ -301,6 +437,7 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
         main.removeCallbacksAndMessages(null)
         active = null
         signal.clear()
+        bitmapTrack = false
         voice = ""
         lastCues = emptyList()
         resetTranslation()
@@ -308,6 +445,7 @@ class Captions(private val context: Context, private val view: PlayerView) : Pla
     }
 
     fun detach() {
+        clearDetection()
         engine?.removeListener(this)
         engine = null
         chosen = null

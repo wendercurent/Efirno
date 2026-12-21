@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk"><img alt="Download universal APK" src="https://img.shields.io/badge/Download_APK-2.2.0-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
+  <a href="https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk"><img alt="Download universal APK" src="https://img.shields.io/badge/Download_APK-2.5.0-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
   <img alt="Android 6.0 or later" src="https://img.shields.io/badge/Android-6.0%2B-63E6C6?style=for-the-badge&amp;labelColor=102833">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
 </p>
@@ -32,21 +32,21 @@
 
 | Choose one download | Best for |
 | --- | --- |
-| **[Universal · 46.8 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk)** | TVs, streaming boxes, phones and tablets. Choose this if you are unsure |
-| [ARM64 · 16 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-arm64.apk) | A 64-bit Android system on ARM |
+| **[Universal · 46.9 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk)** | TVs, streaming boxes, phones and tablets. Choose this if you are unsure |
+| [ARM64 · 16.1 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-arm64.apk) | A 64-bit Android system on ARM |
 | [ARMv7 · 15.2 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-armv7.apk) | A 32-bit Android system on ARM |
 
 1. Open the APK. For the first install on a TV, you can use a USB drive and a file manager. If prompted, allow installs from that source for the installation.
 2. Select the location next to the logo and choose your country. The default is Russia. Pick a region and feed time where available.
 3. Tap a channel or press **OK** on the remote. Programme listings and signal checks load in the background.
 
-**Upgrading from a previous release?** Install the APK over the previous official build to keep your favourites and settings. In 2.2.0, go to **Settings → About Efirno → Check for updates**. When an update is available, choose **Download and install**. Efirno downloads the universal APK from GitHub and checks its SHA-256 digest and signing certificate. Confirm the installation in Android. Future updates require no browser or USB drive.
+**Upgrading from a previous release?** Install the APK over the previous official build to keep your favourites and settings. In 2.2.0 or later, go to **Settings → About Efirno → Check for updates**. When an update is available, choose **Download and install**. Efirno downloads the universal APK from GitHub and checks its SHA-256 digest and signing certificate. Confirm the installation in Android. Future updates require no browser or USB drive.
 
 Efirno runs on Android 6.0 or later, Android TV and Google TV. For a TV running Tizen or webOS, use an Android TV box. The interface follows your system language and supports English and Russian. Switch languages under **Settings → App → Language**.
 
 ## Find something to watch
 
-- **Local channels.** The 2.2.0 catalogue includes over 11,000 channels. Narrow the list to a region, include national channels or pick a time-shifted feed. Availability varies by network and location.
+- **Local channels.** Browse over 11,000 entries including regional feeds. Narrow the list to a region, include national channels or pick a time-shifted feed. Availability varies by network and location.
 - **Programme search.** Search for a film, series or show to find live and upcoming broadcasts over the next 24 hours. Voice search is available on supported devices.
 - **Browse by time.** Find shows that started in the last 15 minutes, see what starts in the next 90 minutes or choose something that finishes within an hour.
 - **My TV.** Keep favourites, view your history and build custom lists. Reorder channels to change the order in which the player switches between them.
@@ -57,6 +57,8 @@ Efirno runs on Android 6.0 or later, Android TV and Google TV. For a TV running 
 In **Guide**, select a time and a channel. Set a reminder for an upcoming show to get a notification about five minutes before it starts. Times follow your device clock. Listings depend on the country and provider.
 
 [![TV guide with hourly filters and programme listings](docs/screenshots/guide-tv-en.png)](docs/screenshots/guide-tv-en.png)
+
+In the 2.3 build, go to **Settings → World tour → Open full map**. Press OK to zoom up to 8× and use the arrows to pan. On a touchscreen, pinch to zoom and tap a country to see its name.
 
 ## Phone and remote controls
 
@@ -77,11 +79,41 @@ Remap the arrows under **Settings → App → Remote control**. Use the mini-pla
 
 **If playback stalls**, open **Source** to try another stream or set a 480p, 720p or 1080p quality limit. **Settings → Playback** includes buffering options and stream diagnostics. **Signal found** means a source responded recently on your network. Playback also depends on regional restrictions and device codecs.
 
+## What’s new in 2.5.0
+
+[Download the 2.5.0 stable release](https://github.com/wendercurent/Efirno/releases/tag/v2.5.0)
+
+[![Timeline with channel rows, time slots and details for the selected programme](docs/screenshots/timeline-beta.png)](docs/screenshots/timeline-beta.png)
+
+- **Guide → Timeline**. Move across time slots and channels with the arrow keys. Set reminders for future programmes or browse other live listings from the player.
+- **Works for me** lists channels that played continuously for 30 seconds in the last seven days. Wi-Fi, Ethernet and mobile have separate histories, stored on the device.
+- **Settings → Playback**. Check a group of streams for a signal or a decoded frame, see how your favourites performed and enable Simple TV to resume the last channel. Assign numbers from 1 to 999 in the channel menu.
+- **Settings → App**. Choose a performance profile and theme, enable preview on remote focus or import a local M3U playlist and matching XMLTV guide. In Channels, change Cards to Browse. On unmetered connections, a muted preview can start after 1.5 seconds of focus. On touchscreens tap once to preview, then again to watch.
+
+The [Efirno catalogue](https://github.com/wendercurent/Efirno-Catalog) updates independently of the APK. The [bundled snapshot](https://github.com/wendercurent/Efirno-Catalog/releases/tag/r1797802594) has 11,616 entries including regional feeds across 183 countries and territories. The app checks the signature and file digest before applying a remote update. Failed updates leave the previous list in place. Stream availability depends on the broadcaster and your connection.
+
+## Playback and source selection
+
+With **Source → Automatic**, recent stream checks influence the starting address. The player can try up to five addresses for the same channel. On an unmetered connection it can check one backup during a slow start. A manually selected source stays pinned until you switch channels.
+
+Additional sources come from [ngrch/iptv](https://github.com/ngrch/iptv), [IPTV Italia](https://github.com/Nanobuo/iptv-italia) and [TDTChannels](https://github.com/LaQuay/TDTChannels). Some addresses share a server. Availability can change after the build.
+
+The guide reuses parsed listings for up to an hour. When translation is on, it prioritises titles for the selected time and descriptions for the open channel. If a translated search misses a future programme, try its original title.
+
+## TV guide and recommendations
+
+In **Guide**, select a time and a channel. Expand a programme to read its description or set a reminder. **For you** uses recent channels, favourites and genres. Select the **Guide** count to see current country coverage and translation options. On wide screens, **Settings** is under **My TV**. On phones it stays at the upper right.
+
+Reading original listings needs no language packs. **Settings → TV guide** uses native titles and descriptions where available and suggests missing languages for current listings. Originals stay visible while you download. **Test translation** runs a sample sentence on your device.
+
+**My TV** can check favourite streams. **Playback** adds smart buffering. **Subtitles** keeps up to 60 lines for the current channel in memory. **Speech recognition** offers experimental spoken language detection. Without an audio tag it compares installed lightweight models, which may take time or fail on noisy audio.
+
 ## Captions and translation
 
 1. Use **CC** when a channel supplies captions. Adjust text size, font, colour, opacity, background and timing under **Subtitles**.
 2. For channels without captions, open **Settings → Speech recognition**. Download a Vosk model for the spoken language or choose **From ZIP**. Select the installed model and pick **Auto** or **Always use speech recognition**. Recognition runs locally on player audio without using the microphone.
-3. Under **TV guide**, install the Google Translate packs for your language pair. The same packs work with captions. You can show the original and the translation together.
+3. In the 2.3 build, open **Subtitles → Display → Original and translation**. Choose a target language and download the suggested packs. English is included. For English audio with Russian subtitles, download the Russian translation pack. If a track has no language tag, set **Original language** manually.
+4. **TV guide** translates programme titles and descriptions separately. The packs work for both captions and the guide. The original audio stays unchanged.
 
 Models are optional downloads. Recognition speed depends on the device. Captions and translations can lag or contain errors.
 
@@ -93,7 +125,7 @@ Models are optional downloads. Recognition speed depends on the device. Captions
 
 Favourites, history, settings and reminders stay on the device. The app has no built-in ads or analytics. Broadcasters may include ads in their streams. Providers see your IP address when the app loads catalogues, logos, listings or streams and when it checks availability. Some streams use HTTP. Voice search uses the system speech service. Google ML Kit may send [technical diagnostics](https://developers.google.com/ml-kit/terms/data-disclosure).
 
-The catalogue draws on [iptv-org](https://github.com/iptv-org/iptv), [Free-TV](https://github.com/Free-TV/IPTV), [Nexonic](https://github.com/nexonic-technologies/nexonic-iptv), [FreeCastHub](https://github.com/freecasthub/public-iptv) and [Kodinerds](https://github.com/jnk22/kodinerds-iptv). Listings come from [Open-EPG](https://www.open-epg.com/app/guides.php), [EPG.today](https://epg.today/free?lang=ru), [EPGX](https://epg.iptvx.one/), [EPGShare](https://epgshare01.online/epgshare01/) and [Wanwei EPG](https://epg.wwwsta.com/en/docs/). Follow each broadcaster’s terms and regional access rules.
+The catalogue draws on [iptv-org](https://github.com/iptv-org/iptv), [Free-TV](https://github.com/Free-TV/IPTV), [Nexonic](https://github.com/nexonic-technologies/nexonic-iptv), [FreeCastHub](https://github.com/freecasthub/public-iptv) and [Kodinerds](https://github.com/jnk22/kodinerds-iptv). Listings come from [Open-EPG](https://www.open-epg.com/app/guides.php), [EPG.today](https://epg.today/free?lang=ru), [EPGX](https://epgx.net/), [EPGShare](https://epgshare01.online/epgshare01/) and [Wanwei EPG](https://epg.wwwsta.com/en/docs/). Follow each broadcaster’s terms and regional access rules.
 
 ## Development
 

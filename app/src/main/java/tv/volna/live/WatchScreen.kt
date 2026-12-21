@@ -53,6 +53,7 @@ class WatchScreen(
     }
     private val name = a.text("", 19, bright, true)
     private val info = a.text("", 13, muted)
+    private val upcoming = a.text("",13,muted).apply { visibility = View.GONE }
     private val resolution = a.text("", 13, mint, true).apply { gravity = Gravity.CENTER }
     private val timeline = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 100
@@ -83,6 +84,8 @@ class WatchScreen(
     private val programmes = a.icon(R.drawable.ic_guide, tr("Программа канала", "Channel guide"), 0x990f1927.toInt()) {
         player.channel?.let(guide)
     }
+    var miniGuide: () -> Unit = {}
+    private val browseGuide = a.icon(R.drawable.ic_channels,tr("Эфир других каналов","Browse live TV"),0x990f1927.toInt()) { miniGuide() }
     private val miniControls = a.line()
     private val miniLabel = a.text("",16,bright,true)
     private val miniInfo = a.text("",13,muted)
@@ -126,7 +129,7 @@ class WatchScreen(
         if (!state.hasSignal && cc.hasFocus()) {
             (if (programmes.isShown) programmes else heart).requestFocus()
         }
-        cc.appear(state.hasSignal)
+        cc.appear(state.hasSignal || state.log.available)
         cc.setColorFilter(if (state.isEnabled) mint else bright)
         cc.contentDescription = if (state.speaking) tr("Автосубтитры · выключить","Auto captions · turn off") else if (state.isEnabled) tr("Выключить субтитры","Turn off subtitles")
             else tr("Включить субтитры","Turn on subtitles")
@@ -135,6 +138,7 @@ class WatchScreen(
     private fun toggleCaptions() {
         val state = player.captions
         val message = when {
+            !state.hasSignal && state.log.available -> tr("Удерживайте CC для истории субтитров","Hold CC for caption history")
             !state.hasSignal -> if (state.available().isEmpty())
                 tr("В этом эфире пока нет дорожки субтитров","No subtitle track in this stream yet")
             else tr("Дорожка есть, ждём первую реплику","Track found, waiting for the first caption")
@@ -183,17 +187,22 @@ class WatchScreen(
         val show = schedule.current(c.id, now)
         val next = schedule.next(c.id, now)
         miniLabel.text = c.name
-        miniInfo.text = if (next != null) tr("Далее   ", "Next   ") + next.hours().substringBefore('–') + "  ·  " + next.displayTitle
-            else show?.displayTitle ?: Labels.category(c.genres.first())
+        miniInfo.text = show?.displayTitle ?: next?.let { tr("Далее   ","Next   ") + it.displayTitle }
+            ?: Labels.category(c.genres.first())
         timeline.visibility = if (show == null) View.INVISIBLE else View.VISIBLE
         timeline.progress = if (show == null) 0 else ((now - show.start) * 100 / (show.end - show.start)).toInt()
         info.isSingleLine = false
         info.maxLines = if (a.resources.configuration.screenWidthDp < 600) 2 else 1
         info.ellipsize = android.text.TextUtils.TruncateAt.END
+        val compact = a.resources.configuration.screenWidthDp < 600
+        val left = if (show == null) 0 else (show.end - now + 59999)/60000
+        info.setTextColor(if (show == null) muted else bright)
         info.text = if (show == null) Labels.category(c.genres.first()) + "  ·  " +
             (c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country))
-        else show.hours() + "   " + show.displayTitle +
-            (if (next == null || next.title == show.title || a.resources.configuration.screenWidthDp < 600) "" else tr("    /    Далее   ", "    /    Next   ") + next.displayTitle)
+        else show.hours() + "   " + show.displayTitle
+        upcoming.appear(show != null && (!compact || a.resources.configuration.screenHeightDp > 440))
+        upcoming.text = tr("Осталось $left мин","$left min left") +
+            if (next == null || next.title == show?.title) "" else tr("    ·    Далее   ","    ·    Next   ") + next.displayTitle
     }
 
     init {
@@ -226,6 +235,7 @@ class WatchScreen(
                     setTextColor(bright)
                 }, right = 14)
                 place(cc, dp(46), dp(46), right = 6)
+                place(browseGuide, dp(44), dp(44), right=4)
                 place(programmes, dp(46), dp(46), right = 6)
                 place(miniButton, dp(46), dp(46), right = 6)
                 heart.background = states(0x990f1927.toInt(), 24)
@@ -242,6 +252,7 @@ class WatchScreen(
                     place(line(true).apply {
                         place(name, MATCH)
                         place(info, MATCH, top = 5)
+                        place(upcoming, MATCH, top = 4)
                     }, 0, WRAP, 1f, 13, right = 8)
                     place(line(true).apply {
                         gravity = Gravity.CENTER_HORIZONTAL
@@ -326,11 +337,29 @@ class WatchScreen(
         }
     }
 
+    fun preview(c:Channel) {
+        if (c.restricted || Performance.light || (visible && !player.previewing)) return
+        if (player.previewing && player.channel?.id==c.id) return
+        frame.visibility=View.VISIBLE
+        frame.keepScreenOn=false
+        recorded=false
+        touring=false
+        paused=false
+        player.touring=false
+        compact(true)
+        retry.appear(false)
+        alternatives.appear(false)
+        notice.appear(false)
+        player.play(c,preview=true)
+        refreshInfo()
+    }
+
     fun play(c: Channel, liked: Boolean, start: Int? = null) {
         if (!visible) lastControl = null
         recorded = false
         miniButton.appear(!c.restricted && !touring)
         programmes.appear(!c.restricted)
+        browseGuide.appear(!c.restricted && !touring)
         frame.visibility = View.VISIBLE
         frame.keepScreenOn = true
         immersive(true)
@@ -345,7 +374,8 @@ class WatchScreen(
         pause.setImageResource(R.drawable.ic_pause)
         pause.contentDescription = tr("Пауза", "Pause")
         player.touring = touring
-        player.play(c, start)
+        if (start!=null || player.channel?.id!=c.id || !player.promote()) player.play(c,start)
+        else { status("",false); if (player.receivedFrame) player.channel?.let { if (!recorded) viewed(it) } }
         updateButtons()
         refreshInfo()
         show()
@@ -377,6 +407,11 @@ class WatchScreen(
     }
 
     private fun status(message: String, failed: Boolean) {
+        if (player.previewing) {
+            notice.text=if(failed) tr("Предпросмотр недоступен","Preview unavailable") else message
+            notice.appear(message.isNotEmpty())
+            return
+        }
         if (message.isNotBlank()) live.visibility = View.INVISIBLE
         if (failed && touring && skipFailedTour()) return
         miniButton.appear(!failed && !touring && player.channel?.restricted == false)
@@ -393,6 +428,7 @@ class WatchScreen(
     }
 
     private fun playing(height: Int) {
+        if (player.previewing) return
         if (!recorded && visible) {
             recorded = true
             player.channel?.let(viewed)
