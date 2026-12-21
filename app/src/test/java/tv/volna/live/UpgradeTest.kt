@@ -20,6 +20,15 @@ class UpgradeTest {
         assertFalse(Updates.newer("v2.5.0-beta.1", "2.5.0"))
     }
 
+    @Test fun automaticChecksRequireConsentAndOnlyInspectPublicHttpsSources() {
+        val mixed = sample.copy(sources = sample.sources + Source("http://legacy.example/live"))
+        val all = listOf(mixed, sample.copy(id = "local:One"), sample.copy(restricted = true))
+        assertTrue(automaticChecks(all, enabled = false, unmetered = true).isEmpty())
+        assertTrue(automaticChecks(all, enabled = true, unmetered = false).isEmpty())
+        val allowed = automaticChecks(all, enabled = true, unmetered = true)
+        assertEquals(listOf(sample), allowed)
+    }
+
     @Test fun rememberedPlaybackWinsUnlessFailedAndRetriesUseOtherHosts() {
         val last = sample.sources[1].url
         assertEquals(1,preferredSource(sample, emptySet(),last,0) { Signal.UNKNOWN })
@@ -56,11 +65,39 @@ class UpgradeTest {
         assertFalse(Updates.newer("v2.1.0-beta.1","2.1.0-beta.1"))
         assertFalse(Updates.newer("../v8.1.0","2.0.0"))
         fun release(tag: String, home: String = Updates.HOME, draft: Boolean = false) =
-            """{"draft":$draft,"tag_name":"$tag","assets":[{"browser_download_url":"$home/releases/download/$tag/Efirno.apk",
+            """{"draft":$draft,"prerelease":false,"tag_name":"$tag","assets":[{"name":"Efirno.apk","state":"uploaded","browser_download_url":"$home/releases/download/$tag/Efirno.apk",
                 "digest":"sha256:${"f".repeat(64)}"}]}"""
         val json = listOf(release("v9.0.1","https://example.org"),release("v8.0.0",draft=true),
             release("v2.1.0-beta.3"),release("v2.0.1")).joinToString(",","[","]")
-        assertEquals("v2.1.0-beta.3", Updates.latest(json).tag)
+        assertEquals("v2.0.1", Updates.latest(json).tag)
+        assertEquals("v2.0.1", Updates.latest(release("v2.0.1")).tag)
+    }
+
+    @Test fun noPreviewDraftOrIncompleteUpdateCanBeSelected() {
+        val stable = """{"draft":false,"prerelease":false,"tag_name":"v3.0.0","assets":[{
+            "name":"Efirno.apk","state":"uploaded","browser_download_url":"${Updates.HOME}/releases/download/v3.0.0/Efirno.apk",
+            "digest":"sha256:${"c".repeat(64)}"}]}"""
+        assertEquals("v3.0.0", Updates.latest("[$stable]").tag)
+        for (invalid in listOf(
+            stable.replace("prerelease\":false", "prerelease\":true"),
+            stable.replace("prerelease", "other"),
+            stable.replace("v3.0.0", "v3.0.0-rc.3"),
+            stable.replace("uploaded","starter"),
+            stable.replace("v3.0.0", "v3.0.0-beta.9"),
+            stable.replace("sha256:","md5:")
+        )) assertTrue(runCatching { Updates.latest("[$invalid]") }.isFailure)
+    }
+
+    @Test fun appDoesNotRequestInstallPrivilegeOrLaunchAnInstaller() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertFalse(manifest.contains("android.permission.REQUEST_INSTALL_PACKAGES"))
+        assertFalse(manifest.contains("UpdateProvider"))
+        val source = File("src/main/java/tv/volna/live")
+        for (name in listOf("MainActivity.kt","Updates.kt")) {
+            val text = File(source,name).readText()
+            assertFalse(text.contains("ACTION_MANAGE_UNKNOWN_APP_SOURCES"))
+            assertFalse(text.contains("startActivityForResult(installer"))
+        }
     }
 
     @Test fun guideMatchesForeignIdsAndAddsOnlyUnoccupiedTime() {

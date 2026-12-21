@@ -10,8 +10,8 @@ android {
         applicationId = "tv.volna.live"
         minSdk = 23
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.5.0"
+        versionCode = 17
+        versionName = "2.5.1"
         providers.gradleProperty("efirnoAbi").orNull?.let { ndk.abiFilters += it }
     }
     // Keep an optional, device-local programme cache out of distributable builds.

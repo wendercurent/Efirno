@@ -23,6 +23,19 @@ internal fun probeCandidates(ordered: List<Source>): List<Source> {
     return (hosts + unique).distinctBy { it.url }.take(3)
 }
 
+internal fun automaticChecks(channels: List<Channel>, enabled: Boolean, unmetered: Boolean): List<Channel> {
+    if (!enabled || !unmetered) return emptyList()
+    return channels.mapNotNull { c ->
+        if (c.restricted || c.id.startsWith(PERSONAL)) return@mapNotNull null
+        val secure = c.sources.filter { it.url.startsWith("https://") }
+        when (secure.size) {
+            0 -> null
+            c.sources.size -> c
+            else -> c.copy(sources = secure)
+        }
+    }
+}
+
 object ManifestProbe {
     fun identifiesVideo(data: ByteArray, size: Int): Boolean {
         if (size <= 0) return false
@@ -70,13 +83,14 @@ object ManifestProbe {
         return encrypted && data.take(64).count { it < 0 } >= 12
     }
 
-    fun responds(source: Source): Boolean {
+    fun responds(source: Source, secureOnly: Boolean = false): Boolean {
         val deadline = System.nanoTime() + 8000000000L
         fun sample(start: URL, fragment: Boolean): Pair<URL, ByteArray>? {
             var url = start
             var range = fragment
             repeat(4) {
                 val left = (deadline - System.nanoTime()) / 1000000L
+                if (secureOnly && url.protocol != "https") return null
                 if (left <= 0 || !Importer.usable(url.toString()) || Thread.currentThread().isInterrupted) return null
                 val conn = url.openConnection() as HttpURLConnection
                 conn.connectTimeout = minOf(left, 3200L).toInt()
@@ -208,7 +222,7 @@ class StreamHealth(private val change: () -> Unit) {
     }
 
     // Never open a restricted channel as a side effect of viewing a list.
-    fun check(list: List<Channel>, force: Boolean = false, finish: (() -> Unit)? = null) {
+    fun check(list: List<Channel>, force: Boolean = false, secureOnly: Boolean = false, finish: (() -> Unit)? = null) {
         if (pool.isShutdown) return
         val targets = list.filter { !it.restricted && it.id !in checking &&
             (force || signal(it) == Signal.UNKNOWN) }.distinctBy { it.id }
@@ -226,7 +240,7 @@ class StreamHealth(private val change: () -> Unit) {
                     if (pool.isShutdown || ticket != batch) break
                     if (signal(s) == Signal.VIDEO && !force) break
                     val prev = cache[s.url]
-                    val ok = runCatching { ManifestProbe.responds(s) }.getOrDefault(false)
+                    val ok = runCatching { ManifestProbe.responds(s,secureOnly) }.getOrDefault(false)
                     if (ticket == batch && signal(s) != Signal.VIDEO) {
                         val result = Result(when {
                             !ok -> Signal.FAILED
@@ -250,8 +264,18 @@ class StreamHealth(private val change: () -> Unit) {
         change()
     }
 
-    fun close() {
+    fun stopChecks() {
         batch++
+        checking.clear()
+        total = 0
+        completed = 0
+        running = false
+        main.removeCallbacks(notify)
+        notificationPending = false
+    }
+
+    fun close() {
+        stopChecks()
         cancelBackup()
         backup.shutdownNow()
         pool.shutdownNow()

@@ -309,6 +309,11 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
                 toggle("simple",tr("Просто телевизор · открывать последний канал","Simple TV · resume last channel"),false)
                 row(tr("Номера каналов","Channel numbers"),tr("Назначение через меню канала","Assign via the channel menu")) { open(Option.NUMBERS) }
                 row(tr("Состояние телевидения","TV health"),player.reception.networkLabel()) { open(Option.HEALTH) }
+                toggle("probe.visible",tr("Автопроверка видимых каналов","Check visible channels automatically"),false) {
+                    (a as? MainActivity)?.probePreferenceChanged()
+                }
+                note(tr("В безлимитной сети приложение запрашивает короткие фрагменты с HTTPS-серверов видимых каналов. Серверы видят ваш IP. Личный плейлист исключён.",
+                    "On unmetered networks, Efirno requests short samples from visible channels over HTTPS. Stream servers see your IP. Personal playlists are excluded."))
                 row(tr("Проверить мои каналы","Check my channels"),tr("Сигнал или видео на устройстве","Signal or on-device video test")) { dismiss();open(Option.CHECK) }
                 row(tr("Диагностика эфира","Stream diagnostics")) { open(Option.DIAGNOSE) }
                 row(tr("Проверить сигнал","Check signal")) { dismiss(); open(Option.SIGNAL) }
@@ -401,12 +406,9 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         row(tr("Проверить обновления","Check for updates"),state.feedback,
             progress=if (state.update == null || state.preparingApk) null else ({ state.update })) { open(Option.UPDATES) }
         state.release?.let { release ->
-            val cached = Updates.apk(a,release).isFile
-            val action = if (cached) tr("Установить ","Install ") else tr("Скачать и установить ","Download and install ")
-            val help = if (state.preparingApk) "" else if (Updates.canInstall(a))
-                tr("Подтвердите обновление в Android.","Confirm the update in Android.")
-            else tr("Разрешите установку из Эфирно и вернитесь назад для подтверждения.",
-                "Allow installs from Efirno and go back to confirm the update.")
+            val action = tr("Скачать APK ","Download APK ")
+            val help = if (state.preparingApk) "" else tr("С GitHub после подтверждения. Установка вручную.",
+                "Download from GitHub after confirmation. Installation is manual.")
             row(action + release.tag,help,"install",progress=if (state.preparingApk) ({ state.update }) else null) {
                 open(Option.DOWNLOAD)
             }

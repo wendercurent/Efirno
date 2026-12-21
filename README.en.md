@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk"><img alt="Download universal APK" src="https://img.shields.io/badge/Download_APK-2.2.0-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
+  <a href="https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk"><img alt="Download universal APK" src="https://img.shields.io/badge/Download_APK-2.5.1-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
   <img alt="Android 6.0 or later" src="https://img.shields.io/badge/Android-6.0%2B-63E6C6?style=for-the-badge&amp;labelColor=102833">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
 </p>
@@ -26,25 +26,27 @@
 </p>
 
 > [!IMPORTANT]
-> **The current public release is [2.2.0](https://github.com/wendercurent/Efirno/releases/tag/v2.2.0).** The screenshots show 2.5.0. Distribution of 2.5.0 is on hold after a Google Play Protect warning for the universal APK on an Android 16 emulator. If you already downloaded 2.5.0, please hold off on installation and keep Play Protect enabled.
+> **Use version 2.5.1.** Version 2.5.0 was withdrawn after a Google Play Protect warning. Do not install a saved copy of 2.5.0. Select Check for updates and confirm the version number first.
 
 [![TV home screen with the current programme, categories and live channels](docs/screenshots/wide-en.png)](docs/screenshots/wide-en.png)
 
-**Efirno 2.5.0 on the big screen.** Highlight a show with the arrow keys and press **OK** to watch. [Explore the TV gallery](#on-tv).
+**Efirno on the big screen.** Highlight a show with the arrow keys and press **OK** to watch. [Explore the TV gallery](#on-tv).
 
 ## Installation
 
 | Choose one download | Best for |
 | --- | --- |
-| **[Universal · 46.8 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk)** | TVs, streaming boxes, phones and tablets. Choose this if you are unsure |
-| [ARM64 · 16 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-arm64.apk) | A 64-bit Android system on ARM |
+| **[Universal · 46.9 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk)** | TVs, streaming boxes, phones and tablets. Choose this if you are unsure |
+| [ARM64 · 16.1 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-arm64.apk) | A 64-bit Android system on ARM |
 | [ARMv7 · 15.2 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-armv7.apk) | A 32-bit Android system on ARM |
 
 1. Open the APK. For the first install on a TV, you can use a USB drive and a file manager. If prompted, allow installs from that source for the installation.
 2. Select the location next to the logo and choose your country. The default is Russia. Pick a region and feed time where available.
-3. Tap a channel or press **OK** on the remote. Programme listings and signal checks load in the background.
+3. Tap a channel or press **OK** on the remote. Select **Signal** to check availability.
 
-**Upgrading from a previous release?** Install the APK over the previous official build to keep your favourites and settings. In 2.2.0 or later, go to **Settings → About Efirno → Check for updates**. When an update is available, choose **Download and install**. Efirno downloads the universal APK from GitHub and checks its SHA-256 digest and signing certificate. Confirm the installation in Android. Future updates require no browser or USB drive.
+**Upgrading.** In 2.2.0, go to **Settings → About Efirno → Check for updates** and choose **Download and install v2.5.1**. Install over your existing version to keep favourites.
+
+Starting with 2.5.1, **Download APK** verifies and saves the file. To install, open it in Downloads on Android 10 or later, or in your chosen folder on Android 6–9. No browser is required. Stop installation if Android shows a security warning.
 
 Efirno runs on Android 6.0 or later, Android TV and Google TV. For a TV running Tizen or webOS, use an Android TV box. The interface follows your system language and supports English and Russian. Switch languages under **Settings → App → Language**.
 
@@ -58,7 +60,7 @@ Efirno runs on Android 6.0 or later, Android TV and Google TV. For a TV running 
 
 ## On TV
 
-Captured in TV mode on an Android emulator. Select any image to open it at **1920 × 1080**. A teal outline or fill shows the current remote focus.
+Captured in TV mode on an Android emulator with 2.5.0. The update and signal check options changed in 2.5.1. Select any image to open it at **1920 × 1080**. A teal outline or fill shows the current remote focus.
 
 | Channels | Filters |
 | --- | --- |
@@ -106,9 +108,9 @@ Remap the arrows under **Settings → App → Remote control**. Use the mini-pla
 
 **If playback stalls**, open **Source** to try another stream or set a 480p, 720p or 1080p quality limit. **Settings → Playback** includes buffering options and stream diagnostics. **Signal found** means a source responded recently on your network. Playback also depends on regional restrictions and device codecs.
 
-## What’s new in 2.5.0
+## What’s new in 2.5.1
 
-These features are shown in the 2.5.0 preview. Some are unavailable in the current 2.2.0 release.
+Only stable releases are offered. The app checks availability, version, SHA-256 and signing certificate before saving the APK. Efirno no longer requests permission to install packages. Automatic stream checks are off by default. Enable them under **Settings → Playback** for public HTTPS streams on unmetered connections, or use **Signal** for a manual check.
 
 **Channels → World tour** selects a random stream. After a minute of uninterrupted viewing in this mode, the country appears on your map. Press **Back** to return to your original list and filters.
 

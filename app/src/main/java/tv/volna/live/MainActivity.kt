@@ -129,13 +129,22 @@ class MainActivity : Activity() {
         (resources.configuration.screenWidthDp >= 600 && resources.configuration.screenHeightDp < 480)
     private val pad get() = if (tv) 26 else 16
     private val checkVisible = Runnable {
-        if (active && !adultSection && !screen.full && autoCheck() && health.total - health.completed <= 12) {
-            if (tab == 0) health.check(homePage.featured.take(if (Performance.light) 2 else 10)) else {
-                val first = grid.firstVisiblePosition.coerceAtLeast(0)
+        if (active && !adultSection && !screen.visible && preferencesPanel?.isShowing != true &&
+            dialog?.isShowing != true && health.total - health.completed <= 12) {
+            val visible = if (tab == 0) homePage.featured.take(if (Performance.light) 2 else 10) else {
+                val first = grid.firstVisiblePosition.coerceIn(0,adapter.count)
                 val end = minOf(first+(if (Performance.light) 4 else 12),adapter.count)
-                if(first<end) health.check(adapter.channels.subList(first,end))
+                adapter.channels.subList(first,end)
             }
+            val group = automaticChecks(visible,prefs.getBoolean("probe.visible",false),autoCheck())
+            if (group.isNotEmpty()) health.check(group,secureOnly=true)
         }
+    }
+
+    internal fun probePreferenceChanged() {
+        main.removeCallbacks(checkVisible)
+        if (!prefs.getBoolean("probe.visible",false)) health.stopChecks()
+        else queueChecks()
     }
     private val tick = object: Runnable {
         override fun run() {
@@ -281,8 +290,7 @@ class MainActivity : Activity() {
         super.onCreate(state)
         Performance.configure(this)
         settingsState.release = Updates.cached(prefs)
-        val keep = settingsState.release
-        releaseWorker.execute { Updates.clean(applicationContext,keep) }
+        releaseWorker.execute { Updates.clean(applicationContext) }
         favorites = prefs.getStringSet("favorites", emptySet()).orEmpty().toSet()
         filters = savedFilters()
         recent=library.read("recent")
@@ -654,24 +662,17 @@ class MainActivity : Activity() {
             if (resultCode==RESULT_OK && data?.data!=null) importFile(data.data!!,requestCode==347)
             return
         }
-        if (requestCode == 343 || requestCode == 344) {
+        if (requestCode == 348) {
+            val release = requestedExport
+            requestedExport = null
+            val target = data?.data
             main.post {
-                if (!active || isDestroyed) return@post
-                val release = settingsState.release ?: return@post
+                if (isDestroyed || !active || adultSection) return@post
                 settings(6)
-                if (requestCode == 343 && Updates.canInstall(this) && Updates.apk(this,release).isFile) {
-                    downloadApk(release)
-                } else {
-                    settingsState.feedback = if (requestCode == 343)
-                        tr("Для обновления разрешите установку из Эфирно и нажмите «Установить».",
-                            "Allow installs from Efirno, then select Install.")
-                    else if (resultCode == RESULT_CANCELED) tr("APK сохранён. Установку можно повторить.","APK saved. You can try installing again.")
-                    else if (resultCode == RESULT_OK) tr("Обновление установлено","Update installed")
-                    else tr("Android не установил обновление. Проверьте свободное место и разрешения.",
-                        "Android could not install this update. Check free space and install permissions.")
-                    preferencesPanel?.refreshUpdates()
-                }
+                if (resultCode == RESULT_OK && target?.scheme == "content" && release != null)
+                    downloadApk(release,target)
             }
+            return
         }
         if (requestCode == 342) {
             val id = prefs.getString("speech.pendingZip",null) ?: return
@@ -729,7 +730,7 @@ class MainActivity : Activity() {
                     }
                     if (manual) message(if (it == null) tr("Каталог уже актуален","Catalogue is up to date")
                         else tr("Каталог обновлён", "Catalogue updated"))
-                    if (!adultSection && !screen.visible && (manual || autoCheck())) checkGroup(manual)
+                    queueChecks()
                 }.onFailure {
                     if (manual) message(tr("Не удалось обновить. Сохранён прежний каталог.", "Refresh failed. Kept the previous catalogue."))
                 }
@@ -1034,7 +1035,7 @@ class MainActivity : Activity() {
 
     private fun queueChecks() {
         main.removeCallbacks(checkVisible)
-        if (active && !adultSection && !filters.onlineOnly) main.postDelayed(checkVisible, 650L)
+        if (active && !adultSection && !filters.onlineOnly && prefs.getBoolean("probe.visible",false)) main.postDelayed(checkVisible, 650L)
     }
 
     private fun updateCount() {
@@ -1188,7 +1189,7 @@ class MainActivity : Activity() {
     private fun signalDialog() {
         dialog = AlertDialog.Builder(this).setTitle(tr("Проверка сигнала", "Check signal"))
             .setMessage(tr("«Есть сигнал» означает, что для HLS получен фрагмент, для DASH — описание потока. «Есть видео» — плеер показал кадр, «Стабильно» — источник выдержал 30 секунд просмотра. Доступность может меняться.\n\n", "Signal found means a media segment was received for HLS or a manifest for DASH. Video found means the player displayed a frame. Stable means 30 seconds played without stalls. Availability can change.\n\n") +
-                tr("В безлимитной сети проверяем видимые каналы автоматически. За один запуск проверяем до 36 каналов с учётом фильтров.", "On unmetered networks visible channels are checked automatically. Each manual check covers up to 36 matching channels."))
+                tr("Автопроверка включается в настройках эфира. Вручную проверяем до 36 каналов за раз с учётом фильтров.", "Enable automatic checks in Playback settings. Each manual check covers up to 36 matching channels."))
             .setPositiveButton(tr("Проверить ещё", "Check more")) { _, _ -> checkGroup(false) }
             .setNeutralButton(tr("Заново", "Recheck")) { _, _ -> checkGroup(true) }
             .setNegativeButton(tr("Закрыть", "Close"), null).show()
@@ -1786,7 +1787,7 @@ class MainActivity : Activity() {
     }
 
     private fun checkVersion(manual: Boolean) {
-        if (settingsState.update != null) return
+        if (settingsState.update != null || requestedExport != null) return
         if (!manual && (!prefs.getBoolean("checkUpdates",true) ||
             System.currentTimeMillis() - prefs.getLong("lastCheck",0L) in 0L until 86400000L)) return
         settingsState.feedback = ""
@@ -1802,7 +1803,6 @@ class MainActivity : Activity() {
                     val keep = settingsState.release
                     prefs.edit().putLong("lastCheck",System.currentTimeMillis())
                         .putString("update.tag",keep?.tag).putString("update.sha",keep?.sha).apply()
-                    releaseWorker.execute { Updates.clean(applicationContext,keep) }
                 }
                 val status = when {
                     result == null -> tr("Не удалось проверить GitHub","Could not check GitHub")
@@ -1818,19 +1818,50 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun downloadApk(release: Release) {
-        if (settingsState.update != null) return
+    private var requestedExport: Release? = null
+
+    private fun saveUpdate(release: Release) {
+        if (settingsState.update != null || requestedExport != null) return
+        val modern = android.os.Build.VERSION.SDK_INT >= 29
+        val where = if (modern) tr("Файл появится в «Загрузках».","The file will appear in Downloads.")
+            else tr("Выберите папку для файла.","Choose where to save the file.")
+        dialog = AlertDialog.Builder(this).setTitle(Updates.fileName(release))
+            .setMessage(tr("Скачать универсальный APK с GitHub? Проверим версию, подпись и контрольную сумму. ",
+                "Download the universal APK from GitHub? Efirno will verify the version, signature and checksum. ")+
+                where+tr(" Установку вы запускаете сами. Если Android предупредит об угрозе, отмените установку.",
+                    " You decide whether to install it. Cancel if Android warns of a threat."))
+            .setNegativeButton(tr("Отмена","Cancel"),null)
+            .setPositiveButton(tr("Скачать","Download")) { _,_ ->
+                if (modern) downloadApk(release,null)
+                else try {
+                    requestedExport = release
+                    val save = android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                        .setType("application/vnd.android.package-archive")
+                        .putExtra(android.content.Intent.EXTRA_TITLE, Updates.fileName(release))
+                    startActivityForResult(save,348)
+                } catch (_: Exception) {
+                    requestedExport = null
+                    message(tr("Нет системного выбора папки. Откройте «Все версии на GitHub».",
+                        "No document picker is available. See All releases on GitHub."))
+                }
+            }.show()
+    }
+
+    private fun downloadApk(release: Release, destination: android.net.Uri?) {
+        if (settingsState.update != null || release != settingsState.release) return
         settingsState.feedback = ""
         settingsState.preparingApk = true
-        settingsState.update = TransferStatus(if (Updates.apk(this,release).isFile)
-            tr("Проверяем APK…","Checking APK…") else tr("Скачиваем APK…","Downloading APK…"))
+        settingsState.update = TransferStatus(tr("Сверяем выпуск с GitHub…","Checking the release on GitHub…"))
         preferencesPanel?.refreshUpdates()
         releaseWorker.execute {
             val result = runCatching {
-                Updates.prepare(applicationContext,release) { progress ->
+                Updates.save(applicationContext,release,destination) { progress ->
                     main.post {
-                        settingsState.update = progress
-                        preferencesPanel?.redrawProgress()
+                        if (!isDestroyed) {
+                            settingsState.update = progress
+                            preferencesPanel?.redrawProgress()
+                        }
                     }
                 }
             }
@@ -1838,31 +1869,17 @@ class MainActivity : Activity() {
                 if (isDestroyed) return@post
                 settingsState.update = null
                 settingsState.preparingApk = false
-                val installer = result.getOrNull()
-                settingsState.feedback = if (installer != null) tr("APK проверен и готов к установке","APK verified and ready")
-                    else tr("Не удалось обновить · ","Update failed · ") + transferReason(result.exceptionOrNull()!!)
+                settingsState.feedback = result.fold({
+                    if (destination == null) tr("APK сохранён в «Загрузках»","APK saved in Downloads")
+                    else tr("APK сохранён в выбранной папке","APK saved in your chosen folder")
+                }, { failure ->
+                    settingsState.release = null
+                    prefs.edit().remove("update.tag").remove("update.sha").remove("lastCheck").apply()
+                    tr("Загрузка отменена · ","Download stopped · ") + transferReason(failure)
+                })
                 preferencesPanel?.refreshUpdates()
-                // If the user left this page, wait for a fresh tap before opening Android UI.
-                if (active && !adultSection && preferencesPanel?.showingUpdates == true && installer != null) {
-                    launchInstaller(installer)
-                } else if (active && preferencesPanel?.isShowing != true) message(settingsState.feedback)
+                if (active && !adultSection && preferencesPanel?.showingUpdates != true) message(settingsState.feedback)
             }
-        }
-    }
-
-    private fun launchInstaller(installer: android.content.Intent) {
-        if (android.os.Build.VERSION.SDK_INT >= 26 && !Updates.canInstall(this)) {
-            val permission = android.content.Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                android.net.Uri.parse("package:$packageName"))
-            // Some TVs only expose the settings link through the installer itself.
-            if (runCatching { startActivityForResult(permission,343) }.isSuccess) return
-        }
-        try {
-            startActivityForResult(installer,344)
-        } catch (_: Exception) {
-            settingsState.feedback = tr("Android не открыл установщик. Проверьте разрешение на установку для Эфирно.",
-                "Android could not open the installer. Check install permission for Efirno.")
-            preferencesPanel?.refreshUpdates()
         }
     }
 
@@ -1873,8 +1890,10 @@ class MainActivity : Activity() {
         }
         preferencesPanel?.dismiss()
         val sheet = SettingsPanel(this,tv,screen.player,translation,region,{ openSetting(it,region) },settingsState,::pickSpeechZip,{
-            if (active && !screen.full && !isDestroyed && programmeSheet == null && preferencesPanel?.isShowing != true)
+            if (active && !screen.full && !isDestroyed && programmeSheet == null && preferencesPanel?.isShowing != true) {
                 render(false)
+                queueChecks()
+            }
         },{
             guideReport(channels,schedule,region,System.currentTimeMillis(),prefs.getString("guide.from.$region","").orEmpty(),
                 translation.target,Languages.shared.installed)
@@ -1918,7 +1937,7 @@ class MainActivity : Activity() {
             Option.HISTORY -> captionHistory()
             Option.LANGUAGE -> language()
             Option.UPDATES -> checkVersion(true)
-            Option.DOWNLOAD -> settingsState.release?.let(::downloadApk)
+            Option.DOWNLOAD -> settingsState.release?.let(::saveUpdate)
             Option.RELEASES -> openWeb(Updates.HOME + "/releases")
             Option.GITHUB -> openWeb(Updates.HOME)
             Option.VERSION -> parental()
@@ -2113,6 +2132,7 @@ class MainActivity : Activity() {
         main.removeCallbacks(tick)
         main.removeCallbacks(watchGuide)
         main.removeCallbacks(checkVisible)
+        health.stopChecks()
         session++
         preferencesPanel?.dismiss()
         dialog?.dismiss()
