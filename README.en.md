@@ -19,14 +19,15 @@
 
 <p align="center">
   <a href="#installation">Installation</a> ·
+  <a href="#on-tv">On TV</a> ·
   <a href="#phone-and-remote-controls">Controls</a> ·
   <a href="https://github.com/wendercurent/Efirno/releases">All releases</a> ·
   <a href="https://github.com/wendercurent/Efirno/issues/new/choose">Report an issue</a>
 </p>
 
-[![Efirno TV home screen with the navigation rail, UK listings and quick picks](docs/screenshots/wide-en.png)](docs/screenshots/wide-en.png)
+[![TV home screen with the current programme, categories and live channels](docs/screenshots/wide-en.png)](docs/screenshots/wide-en.png)
 
-*Efirno 2.2.0 in TV mode. Select a TV screenshot to view it at 1920 × 1080.*
+**Efirno 2.5.0 on the big screen.** Highlight a show with the arrow keys and press **OK** to watch. [Explore the TV gallery](#on-tv).
 
 ## Installation
 
@@ -52,13 +53,36 @@ Efirno runs on Android 6.0 or later, Android TV and Google TV. For a TV running 
 - **My TV.** Keep favourites, view your history and build custom lists. Reorder channels to change the order in which the player switches between them.
 - **World tour.** Open **Channels → World tour** to try a random station. Each switch takes you to another country and channel. After a minute of viewing, the country appears on your map in Settings. Press Back to return to your filters.
 
-[![Channel catalogue with stream status and remote focus](docs/screenshots/channels-tv-en.png)](docs/screenshots/channels-tv-en.png)
+## On TV
 
-In **Guide**, select a time and a channel. Set a reminder for an upcoming show to get a notification about five minutes before it starts. Times follow your device clock. Listings depend on the country and provider.
+Captured in TV mode on an Android emulator. Select any image to open it at **1920 × 1080**. A teal outline or fill shows the current remote focus.
 
-[![TV guide with hourly filters and programme listings](docs/screenshots/guide-tv-en.png)](docs/screenshots/guide-tv-en.png)
+| Channels | Filters |
+| --- | --- |
+| [![Channel cards with signal indicators and programme information](docs/screenshots/channels-tv-en.png)](docs/screenshots/channels-tv-en.png) | [![Choose genres, signal status and picture quality](docs/screenshots/filters-tv-en.png)](docs/screenshots/filters-tv-en.png) |
+| Move right from the sidebar. Press **OK** to watch or hold it for channel options. | Press **↑** from the top row and open **Filters**. Pick genres and select **Show**. |
 
-In the 2.3 build, go to **Settings → World tour → Open full map**. Press OK to zoom up to 8× and use the arrows to pan. On a touchscreen, pinch to zoom and tap a country to see its name.
+### Guide by time
+
+Open **Guide → Timeline**. Move through time with **← →** and switch rows with **↑ ↓**. The selected show’s title, local time and description appear below the grid.
+
+[![TV guide timeline with a future programme highlighted](docs/screenshots/guide-tv-en.png)](docs/screenshots/guide-tv-en.png)
+
+| Reminders | In-player guide |
+| --- | --- |
+| [![Set a reminder for an upcoming show](docs/screenshots/reminder-tv-en.png)](docs/screenshots/reminder-tv-en.png) | [![Browse other programmes while video keeps playing](docs/screenshots/mini-guide-tv-en.png)](docs/screenshots/mini-guide-tv-en.png) |
+| Press **OK** on an upcoming show and select **Remind me** for a notification about five minutes before it starts. | While watching, press **OK** and choose the grid at the top right. Press **Back** to return to the video. |
+
+### Player and remote
+
+Press **OK** for playback controls. Select a source at the bottom left or change picture quality at the bottom right. The top row opens the guide, switches to the mini-player or adds the channel to favourites.
+
+[![Full-screen player and controls on Space Live powered by sen](docs/screenshots/player-tv-en.png)](docs/screenshots/player-tv-en.png)
+
+| Settings → Playback | Settings → App → Remote control |
+| --- | --- |
+| [![Quality, buffering and last-channel settings](docs/screenshots/playback-tv-en.png)](docs/screenshots/playback-tv-en.png) | [![Custom arrow actions while the controls are hidden](docs/screenshots/remote-tv-en.png)](docs/screenshots/remote-tv-en.png) |
+| Choose a buffering mode. Enable **Simple TV** to resume the last channel at startup. | Remap the arrows for full-screen viewing when controls are hidden. Choose **Reset** to restore defaults. |
 
 ## Phone and remote controls
 
@@ -83,7 +107,11 @@ Remap the arrows under **Settings → App → Remote control**. Use the mini-pla
 
 [Download the 2.5.0 stable release](https://github.com/wendercurent/Efirno/releases/tag/v2.5.0)
 
-[![Timeline with channel rows, time slots and details for the selected programme](docs/screenshots/timeline-beta.png)](docs/screenshots/timeline-beta.png)
+**Channels → World tour** selects a random stream. After a minute of uninterrupted viewing in this mode, the country appears on your map. Press **Back** to return to your original list and filters.
+
+[![Visited countries in World tour settings](docs/screenshots/map-tv-en.png)](docs/screenshots/map-tv-en.png)
+
+Open **Settings → World tour → Open full map**. Press **OK** to zoom up to 8× and use the arrows to pan.
 
 - **Guide → Timeline**. Move across time slots and channels with the arrow keys. Set reminders for future programmes or browse other live listings from the player.
 - **Works for me** lists channels that played continuously for 30 seconds in the last seven days. Wi-Fi, Ethernet and mobile have separate histories, stored on the device.
@@ -112,12 +140,12 @@ Reading original listings needs no language packs. **Settings → TV guide** use
 
 1. Use **CC** when a channel supplies captions. Adjust text size, font, colour, opacity, background and timing under **Subtitles**.
 2. For channels without captions, open **Settings → Speech recognition**. Download a Vosk model for the spoken language or choose **From ZIP**. Select the installed model and pick **Auto** or **Always use speech recognition**. Recognition runs locally on player audio without using the microphone.
-3. In the 2.3 build, open **Subtitles → Display → Original and translation**. Choose a target language and download the suggested packs. English is included. For English audio with Russian subtitles, download the Russian translation pack. If a track has no language tag, set **Original language** manually.
+3. Open **Subtitles → Display → Original and translation**. Choose a target language and download the suggested packs. English is included. For English audio with Russian subtitles, download the Russian translation pack. If a track has no language tag, set **Original language** manually.
 4. **TV guide** translates programme titles and descriptions separately. The packs work for both captions and the guide. The original audio stays unchanged.
 
 Models are optional downloads. Recognition speed depends on the device. Captions and translations can lag or contain errors.
 
-[![Speech recognition settings on TV, including light and extended models](docs/screenshots/speech-tv-en.png)](docs/screenshots/speech-tv-en.png)
+[![Voice captions and downloadable language models on TV](docs/screenshots/speech-tv-en.png)](docs/screenshots/speech-tv-en.png)
 
 **Family viewing.** Channels marked 18+ are hidden by default. To set a PIN on a shared device, go to **Settings → About Efirno** and select the **Build** row five times. Set a PIN before handing the device to a child. Filtering depends on provider labels.
 
