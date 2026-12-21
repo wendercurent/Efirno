@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk"><img alt="Download universal APK" src="https://img.shields.io/badge/Download_APK-2.5.0-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
+  <a href="https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk"><img alt="Download universal APK" src="https://img.shields.io/badge/Download_APK-2.2.0-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
   <img alt="Android 6.0 or later" src="https://img.shields.io/badge/Android-6.0%2B-63E6C6?style=for-the-badge&amp;labelColor=102833">
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
 </p>
@@ -25,6 +25,9 @@
   <a href="https://github.com/wendercurent/Efirno/issues/new/choose">Report an issue</a>
 </p>
 
+> [!IMPORTANT]
+> **The current public release is [2.2.0](https://github.com/wendercurent/Efirno/releases/tag/v2.2.0).** The screenshots show 2.5.0. Distribution of 2.5.0 is on hold after a Google Play Protect warning for the universal APK on an Android 16 emulator. If you already downloaded 2.5.0, please hold off on installation and keep Play Protect enabled.
+
 [![TV home screen with the current programme, categories and live channels](docs/screenshots/wide-en.png)](docs/screenshots/wide-en.png)
 
 **Efirno 2.5.0 on the big screen.** Highlight a show with the arrow keys and press **OK** to watch. [Explore the TV gallery](#on-tv).
@@ -33,8 +36,8 @@
 
 | Choose one download | Best for |
 | --- | --- |
-| **[Universal · 46.9 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk)** | TVs, streaming boxes, phones and tablets. Choose this if you are unsure |
-| [ARM64 · 16.1 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-arm64.apk) | A 64-bit Android system on ARM |
+| **[Universal · 46.8 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk)** | TVs, streaming boxes, phones and tablets. Choose this if you are unsure |
+| [ARM64 · 16 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-arm64.apk) | A 64-bit Android system on ARM |
 | [ARMv7 · 15.2 MB](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-armv7.apk) | A 32-bit Android system on ARM |
 
 1. Open the APK. For the first install on a TV, you can use a USB drive and a file manager. If prompted, allow installs from that source for the installation.
@@ -105,7 +108,7 @@ Remap the arrows under **Settings → App → Remote control**. Use the mini-pla
 
 ## What’s new in 2.5.0
 
-[Download the 2.5.0 stable release](https://github.com/wendercurent/Efirno/releases/tag/v2.5.0)
+These features are shown in the 2.5.0 preview. Some are unavailable in the current 2.2.0 release.
 
 **Channels → World tour** selects a random stream. After a minute of uninterrupted viewing in this mode, the country appears on your map. Press **Back** to return to your original list and filters.
 

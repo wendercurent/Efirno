@@ -12,7 +12,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk"><img alt="Скачать универсальный APK" src="https://img.shields.io/badge/Скачать_APK-2.5.0-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
+  <a href="https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk"><img alt="Скачать универсальный APK" src="https://img.shields.io/badge/Скачать_APK-2.2.0-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
   <img alt="Android 6.0 и новее" src="https://img.shields.io/badge/Android-6.0%2B-63E6C6?style=for-the-badge&amp;labelColor=102833">
   <a href="LICENSE"><img alt="Лицензия MIT" src="https://img.shields.io/badge/Лицензия-MIT-63E6C6?style=for-the-badge&amp;labelColor=102833"></a>
 </p>
@@ -25,6 +25,9 @@
   <a href="https://github.com/wendercurent/Efirno/issues/new/choose">Сообщить об ошибке</a>
 </p>
 
+> [!IMPORTANT]
+> **Сейчас доступна [версия 2.2.0](https://github.com/wendercurent/Efirno/releases/tag/v2.2.0).** На снимках ниже показана 2.5.0. Её распространение приостановлено после предупреждения Google Play Защиты при проверке универсального APK на эмуляторе Android 16. Если вы уже скачали 2.5.0, отложите установку и не отключайте защиту.
+
 [![Главная в режиме ТВ с программой текущего эфира и подборками по жанрам](docs/screenshots/wide.png)](docs/screenshots/wide.png)
 
 **Эфирно 2.5.0 на большом экране.** Стрелками выберите передачу и нажмите **OK**, чтобы начать просмотр. [Открыть галерею ТВ](#на-телевизоре).
@@ -33,8 +36,8 @@
 
 | Выберите один APK | Для какого устройства |
 | --- | --- |
-| **[Универсальный · 46,9 МБ](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk)** | Для телевизора, приставки, телефона или планшета, если не знаете архитектуру |
-| [ARM64 · 16,1 МБ](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-arm64.apk) | Для устройств с 64-разрядной системой Android на ARM |
+| **[Универсальный · 46,8 МБ](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno.apk)** | Для телевизора, приставки, телефона или планшета, если не знаете архитектуру |
+| [ARM64 · 16 МБ](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-arm64.apk) | Для устройств с 64-разрядной системой Android на ARM |
 | [ARMv7 · 15,2 МБ](https://github.com/wendercurent/Efirno/releases/latest/download/Efirno-armv7.apk) | Для устройств с 32-разрядной системой Android на ARM |
 
 1. Откройте скачанный APK. Для первой установки на телевизор подойдёт флешка и файловый менеджер. Если Android запросит разрешение на установку из этого источника, дайте его на время установки.
@@ -105,7 +108,7 @@
 
 ## Что нового в 2.5.0
 
-[Скачать стабильный выпуск 2.5.0](https://github.com/wendercurent/Efirno/releases/tag/v2.5.0)
+Ниже описаны возможности версии 2.5.0. В доступной сейчас версии 2.2.0 часть этих функций отсутствует.
 
 **Каналы → Вокруг света** выбирает случайный эфир. После минуты непрерывного просмотра в этом режиме страна появляется на карте. Нажмите **Назад**, чтобы вернуться к привычному списку и фильтрам.
 
