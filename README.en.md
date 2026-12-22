@@ -170,7 +170,12 @@ Efirno is written in Kotlin and plays HLS and MPEG-DASH with AndroidX Media3. Th
 
 On Windows, run `.\gradlew.bat testDebugUnitTest assembleDebug`. See the [build and signing guide in Russian](docs/build.md) for release builds and catalogue refreshes.
 
-To [report a problem](https://github.com/wendercurent/Efirno/issues), include the device model, Android version, app version and steps to reproduce it. Keep PINs, personal data and private stream URLs out of public issues.
+## Get involved
+
+- [Report a bug or suggest a feature](https://github.com/wendercurent/Efirno/issues/new/choose). Include your device and app version. Issues are public, so omit personal information, PINs and private URLs.
+- [Accessibility](ACCESSIBILITY.md#english) covers remote controls, captions, known limitations and how to report a barrier.
+- [Contributing guide](CONTRIBUTING.md#english) · [Code of conduct](CODE_OF_CONDUCT.md#english)
+- [Report a vulnerability privately](https://github.com/wendercurent/Efirno/security/advisories/new) · [Security policy](SECURITY.md#english)
 
 ## Licence
 
