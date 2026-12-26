@@ -4,8 +4,82 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExperienceTest {
+    @Test fun channelCardsUseNaturalSourceCounts() {
+        assertEquals("1 источник", Labels.sourceCount(1, false))
+        assertEquals("4 источника", Labels.sourceCount(4, false))
+        assertEquals("11 источников", Labels.sourceCount(11, false))
+        assertEquals("14 источников", Labels.sourceCount(14, false))
+        assertEquals("21 источник", Labels.sourceCount(21, false))
+        assertEquals("32 источника", Labels.sourceCount(32, false))
+        assertEquals("1 source", Labels.sourceCount(1, true))
+        assertEquals("21 sources", Labels.sourceCount(21, true))
+    }
+
     private fun channel(id: String, genre: String, hidden: Boolean = false) =
         Channel(id,id,id,"GB",listOf(genre),emptyList(),emptyList(),hidden,listOf(Source("https://tv.example/$id.m3u8")))
+
+    @Test fun bannerSkipsBreaksButKeepsGuideAndFallbackWhenAllAreOffAir() {
+        val pause = channel("a","news")
+        val film = channel("b","movies")
+        val other = channel("c","music")
+        val guide = Schedule(mapOf("a" to listOf(Show(1,10,"Перерыв в вещании")),
+            "b" to listOf(Show(1,10,"Фильм")), "c" to listOf(Show(1,10,"OFF AIR"))))
+        assertEquals(listOf(film),guide.featuredChannels(listOf(pause,film,other,film),5))
+        assertEquals("Перерыв в вещании",guide.current("a",5)?.title)
+        assertEquals(listOf(pause,other),guide.featuredChannels(listOf(pause,other),5))
+        assertEquals(listOf(pause,film),guide.featuredChannels(listOf(pause,film),11))
+    }
+
+    @Test fun indexPreservesFullScopeAndOrderingWithoutLeakingPrivateChannelsIntoWorld() {
+        val a = channel("first","news")
+        val b = channel("second","news").copy(country="DE")
+        val c = channel("locked","news",true)
+        val personal = channel(PERSONAL+"music","music")
+        val all = listOf(a,b,c,personal)
+        val catalog = ChannelIndex(all)
+        assertSame(all,catalog.forCountry(""))
+        assertEquals(listOf(a,c,personal),catalog.forCountry("GB"))
+        assertTrue(catalog.forCountry("RU").isEmpty())
+        assertEquals(listOf(CountryChoice("DE",1),CountryChoice("GB",1)),catalog.countries)
+        assertSame(b,catalog.byId[b.id])
+        assertTrue(catalog.hasPersonal)
+    }
+
+    @Test fun lazyChannelAndProgrammeSearchRespectAliasesAndTranslationChanges() {
+        val c = channel("scifi.ru","movies").copy(name="Sci-Fi",aliases="Ёжик",regions=listOf("Самара"))
+        assertTrue(matchesTerms(c.searchKey,"ежик фантастика самара"))
+        assertEquals("tv 2026 мир",searchTerms("  TV… 2026 / МИР!"))
+        assertEquals("東京 𐐨",searchTerms("東京 / 𐐀"))
+        val show = Show(1,2,"Original")
+        assertEquals("original",show.key)
+        show.translation = "Перевод"
+        assertEquals("original перевод",show.key)
+        show.translation = ""
+        assertEquals("original",show.key)
+    }
+
+    @Test fun worldRowRanksVisibleChannelsAcrossCountriesAndExcludesHome() {
+        fun station(code:String,id:String)=channel(id,"news").copy(country=code)
+        val rows=listOf(station("US","a"),station("IT","b"),station("DE","c"),station("US","d"),
+            station("DE","e").copy(restricted=true),station("ZZ","f"),station("","g"),
+            station("IT",PERSONAL+"imported"))
+        val ranked=worldCountries(rows)
+        assertEquals(listOf(CountryChoice("US",2),CountryChoice("DE",1),CountryChoice("IT",1)),ranked)
+        assertEquals(ranked.drop(1),ranked.highlights("US"))
+        assertEquals(ranked,ranked.highlights(""))
+        assertEquals(ranked,worldCountries(rows.reversed()))
+        assertTrue(worldCountries(rows.take(1)).highlights("US").isEmpty())
+        val many=(1..12).map { CountryChoice("country$it",13-it) }
+        assertEquals(many.drop(1).take(8),many.highlights("country1"))
+    }
+
+    @Test fun channelTotalsUseCorrectWordForms() {
+        assertEquals("621 канал",Labels.channelCount(621,false))
+        assertEquals("332 канала",Labels.channelCount(332,false))
+        assertEquals("111 каналов",Labels.channelCount(111,false))
+        assertEquals("1 channel",Labels.channelCount(1,true))
+        assertEquals("2500 channels",Labels.channelCount(2500,true))
+    }
 
     @Test fun recommendationsFollowInterestsAndIgnoreEmptyOrLockedChannels() {
         val sport = channel("a","sports")

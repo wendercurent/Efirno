@@ -45,6 +45,29 @@ Kringvarp Føroya · international edition
 https://kvf.fo/netvarp
 TDTChannels · LaQuay, Apache 2.0
 https://github.com/LaQuay/TDTChannels
+https://www.tdtchannels.com/listas/
+M3U.CL · regional and university television in Chile
+https://m3u.cl/canales/
+International playlists and editions
+IPTV Nexus — https://github.com/dearbulut/iptv
+Doubo — https://github.com/streamline-iptv/iptv-playlists
+Country and platform playlists — https://github.com/iptv-org/iptv/tree/master/streams
+Teleonline — https://github.com/teleonline/listas
+Grenada Broadcasting Network — https://gbn.gd/live-television/
+Channel categories — https://www.cableman.ru/
+Broadcast Atlas · international and official stream directories
+https://broadcastatlas.com/developers/apps
+https://broadcastatlas.com/official
+Russian broadcaster live pages
+https://matur-tv.ru/
+https://shayantv.ru/
+https://tnv.ru/
+https://www.kaleidoskoptv.tv/online/
+https://tbn-tv.com/online/
+https://sitv.ru/efir/c1/
+https://sitv.ru/efir/86/
+https://sochilive.tv/
+https://tkr.su/
 Australian and New Zealand TV directories · Matt Huisman
 https://www.matthuisman.nz/2017/07/australia-iptv-epg-files.html
 https://i.mjh.nz/nz/
@@ -98,6 +121,12 @@ The Unlicense • https://unlicense.org/
 
 Программа передач
 -----------------
+IPTV Nexus — https://dearbulut.github.io/iptv/
+Broadcast Atlas — https://broadcastatlas.com/guide.xml.gz
+Doubo — https://doubo.tv/epg/doubo.xml.gz
+Kanya US — https://epg.kanya.io/us/guide.xml.gz
+Teleonline — https://github.com/teleonline/epg
+ProgramTV — https://programtv.ru/
 EPG.today — https://epg.today/free?lang=ru
 EPGX — https://epgx.net/
 TDTChannels — https://github.com/LaQuay/TDTChannels

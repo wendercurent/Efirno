@@ -123,10 +123,13 @@ internal class FiltersPanel(
     }
 
     private data class Item(val id: String, val label: String, val key: String, val count: Int)
-    private fun select(kind: Int): Unit = with(a) {
+    fun browseCountries(open: (String) -> Unit) = select(0,open)
+
+    private fun select(kind: Int, browse: ((String) -> Unit)? = null): Unit = with(a) {
         val set = scope()
         val rows = when (kind) {
-            0 -> raw.groupBy { it.country }
+            0 -> (if (browse == null) raw else raw.filter(Channel::inWorldCatalog))
+                .groupBy { it.country }
             1 -> set.flatMap { c -> c.regions.map { it to c } }.groupBy({ it.first }, { it.second })
             else -> set.filter { f.region.isEmpty() || f.region in it.regions }
                 .flatMap { c -> c.zones.map { it to c } }.groupBy({ it.first }, { it.second })
@@ -173,7 +176,8 @@ internal class FiltersPanel(
         }
         list.adapter=data
         val box = line(true).apply { padding(12, 8) }
-        val title = top(listOf(tr("Страна", "Country"),tr("Регион", "Region"),tr("Время эфира", "Feed time"))[kind], ::location)
+        val title = if (browse != null) top(tr("Каналы мира","World TV"))
+            else top(listOf(tr("Страна", "Country"),tr("Регион", "Region"),tr("Время эфира", "Feed time"))[kind], ::location)
         box.place(title, MATCH)
         val no = text(tr("Нет совпадений. Попробуйте другое название.", "No matches. Try another name."),15,muted).apply {
             isSingleLine=false; padding(12,16); gravity=Gravity.CENTER
@@ -186,6 +190,11 @@ internal class FiltersPanel(
         }
         fun chooseItem(index: Int) {
             val key = visible.getOrNull(index)?.id ?: return
+            if (browse != null) {
+                dialog.dismiss()
+                browse(key)
+                return
+            }
             f = when (kind) {
                 0 -> if (key == f.country) f else f.copy(country=key,region="",zone="",national=false)
                 1 -> Geography.region(set,f,key,f.national)
@@ -201,7 +210,7 @@ internal class FiltersPanel(
             else if (visible.isNotEmpty()) { list.requestFocus(); list.setSelection(0) }
             true
         }
-        val back = icon(R.drawable.ic_back, tr("Назад", "Back"), 0) { dialog.dismiss(); location() }
+        val back = icon(R.drawable.ic_back, tr("Назад", "Back"), 0) { dialog.dismiss(); if (browse == null) location() }
         val close = icon(R.drawable.ic_close, tr("Закрыть", "Close"), 0) { dialog.dismiss() }
         val searchRow = line().apply {
             place(back,dp(46),dp(46))
@@ -238,7 +247,7 @@ internal class FiltersPanel(
         adjust()
         dialog.setOnKeyListener { _, code, event ->
             if (code != KeyEvent.KEYCODE_BACK) false else {
-                if (event.action == KeyEvent.ACTION_UP) { dialog.dismiss(); location() }
+                if (event.action == KeyEvent.ACTION_UP) { dialog.dismiss(); if (browse == null) location() }
                 true
             }
         }

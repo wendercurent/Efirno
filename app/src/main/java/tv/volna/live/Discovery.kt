@@ -58,6 +58,29 @@ object Geography {
     }
 }
 
+internal data class CountryChoice(val code: String, val count: Int)
+
+/** Prepared once on the catalogue worker. Country lists keep the original channel order. */
+internal class ChannelIndex(val rows: List<Channel>) {
+    val byId = rows.associateBy { it.id }
+    private val byCountry = rows.groupBy { it.country }
+    val countries = worldCountries(rows)
+    val hasPersonal = rows.any { it.id.startsWith(PERSONAL) }
+    fun forCountry(country: String) = if (country.isEmpty()) rows else byCountry[country].orEmpty()
+}
+
+internal fun Channel.inWorldCatalog() =
+    !restricted && country.isNotBlank() && country != "ZZ" && !id.startsWith(PERSONAL)
+
+internal fun worldCountries(channels: List<Channel>): List<CountryChoice> = channels.asSequence()
+    .filter(Channel::inWorldCatalog)
+    .groupingBy { it.country }.eachCount()
+    .map { CountryChoice(it.key,it.value) }
+    .sortedWith(compareByDescending<CountryChoice> { it.count }.thenBy { it.code })
+
+internal fun List<CountryChoice>.highlights(current: String) = asSequence()
+    .filterNot { it.code == current }.take(8).toList()
+
 enum class Shelf(private val ru: String) {
     PICKS("Для вас"), DEVICE("Работает у меня"), RECENT("Недавно смотрели"), LIVE("Сейчас в эфире"), STARTED("Только началось"),
     SOON("Скоро в эфире"), HOUR("Закончится за час"), LOCAL("Рядом с вами"),
@@ -75,6 +98,18 @@ enum class Shelf(private val ru: String) {
         MOVIES -> "Films and series"
         POPULAR -> "Spotlight"
     })
+}
+
+// Keep the original listing in the guide, but avoid promoting outages on Home.
+internal fun Schedule.featuredChannels(candidates: List<Channel>, now: Long): List<Channel> {
+    val unique = candidates.distinctBy { it.id }
+    return unique.filterNot { channel ->
+        when (current(channel.id, now)?.title?.trim()?.lowercase(Locale.ROOT)) {
+            "перерыв в вещании", "перерыв в трансляции", "профилактические работы",
+            "окончание вещания", "off air", "off-air", "end of broadcast", "no transmission" -> true
+            else -> false
+        }
+    }.ifEmpty { unique }.take(5)
 }
 
 fun Schedule.shelf(c: Channel, shelf: Shelf, now: Long): Show? {

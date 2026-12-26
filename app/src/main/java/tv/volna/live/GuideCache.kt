@@ -8,7 +8,7 @@ import java.util.zip.GZIPOutputStream
 
 /** A short-lived, disposable index of the parsed XMLTV file. Never cache machine translations here. */
 internal object GuideCache {
-    private const val VERSION = 1
+    private const val VERSION = 2
     fun sidecar(xml: File) = File(xml.parentFile,xml.name + ".idx")
 
     fun read(xml: File, local: List<Channel>, now: Long, preferred: String,
@@ -20,7 +20,7 @@ internal object GuideCache {
             (((hash * 31 + c.id.hashCode()) * 31 + c.name.hashCode()) * 31 + c.aliases.hashCode()) * 31 + c.restricted.hashCode()
         }
         if (file.isFile) try {
-            return DataInputStream(GZIPInputStream(file.inputStream().buffered()).buffered()).use { input ->
+            return DataInputStream(GZIPInputStream(file.inputStream(),32768).buffered(65536)).use { input ->
                 require(input.readInt() == VERSION && input.readLong() == stamp && input.readLong() == length)
                 require(input.readLong() == fingerprint && input.readUTF() == preferred)
                 require(now - input.readLong() in 0 until 3600000L)

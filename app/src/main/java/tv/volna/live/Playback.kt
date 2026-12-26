@@ -17,12 +17,13 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 
 @UnstableApi
-class Playback(
+class Playback internal constructor(
     private val context: Context,
     private val view: PlayerView,
     private val health: StreamHealth,
     private val status: (String, Boolean) -> Unit,
-    private val playing: (Int) -> Unit
+    private val playing: (Int) -> Unit,
+    internal val reception: Reception
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var engine: ExoPlayer? = null
@@ -65,7 +66,6 @@ class Playback(
     private var height = 0
     private val timeout = Runnable { next() }
     private val prefs = context.getSharedPreferences("volna",0)
-    internal val reception = Reception(context)
     internal val journey = Journey(context)
     internal val bufferMode get() = BufferMode.values().getOrElse(prefs.getInt("buffer",1)) { BufferMode.AUTO }
     private val selectedBuffer get() = channel?.takeIf { !it.restricted && prefs.getBoolean("remember",true) }
@@ -417,16 +417,18 @@ class Playback(
         } else {
             release()
             val hint = when {
-                manualIndex != null && c.sources.size > 1 -> tr("Выберите «Автоматически» в меню «Поток».", "Select Automatic in Source.")
+                manualIndex != null && c.sources.size > 1 -> tr("Выберите «Автоматически» в меню «Источник».", "Select Automatic in Source.")
                 c.sources.all { it.geo } -> tr("Возможны ограничения по стране.", "Regional restrictions may apply.")
                 c.sources.size == 1 -> tr("У этого канала один источник.", "This channel has only one source.")
-                tried.size < c.sources.size -> tr("Другие адреса доступны в меню «Поток».", "Other sources are available under Source.")
+                tried.size < c.sources.size -> tr("Другие адреса доступны в меню «Источник».", "Other sources are available under Source.")
                 else -> tr("Все источники этого канала недоступны.", "All sources are unavailable.")
             }
             if (!previewing && !c.restricted) reception.save(c,false,startup,height)
             status(problem + ". " + hint + "\n" + adviceText(suggestion), true)
         }
     }
+
+    internal val resumesLive get() = engine?.isCurrentMediaItemLive == true
 
     fun pauseOrPlay(): Boolean {
         val player = engine ?: return false

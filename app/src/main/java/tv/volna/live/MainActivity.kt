@@ -15,7 +15,6 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.media3.common.util.UnstableApi
-import java.net.URI
 import java.util.concurrent.Executors
 
 @UnstableApi
@@ -26,7 +25,7 @@ class MainActivity : Activity() {
     private val repository by lazy { Repository(applicationContext) }
     private val logos by lazy { Logos(this) }
     private val health = StreamHealth {
-        if (::screen.isInitialized && active && !screen.full && !isDestroyed && programmeSheet == null && preferencesPanel?.isShowing != true) {
+        if (::grid.isInitialized && active && !isPlayingFull && !isDestroyed && programmeSheet == null && preferencesPanel?.isShowing != true) {
             if (filters.onlineOnly && tab != 0) render(false) else {
                 adapter.refreshVisible(grid)
                 updateCount()
@@ -37,12 +36,16 @@ class MainActivity : Activity() {
         Configuration.UI_MODE_TYPE_TELEVISION || intent.hasCategory(android.content.Intent.CATEGORY_LEANBACK_LAUNCHER)
     private var filters = Filters()
     private var favorites = setOf<String>()
-    private var channels = emptyList<Channel>()
+    private var catalog = ChannelIndex(emptyList())
+    private val channels get() = catalog.rows
+    private val countries get() = catalog.countries
+    private val byId get() = catalog.byId
+    private var worldReturnTag: String? = null
     private var adultSection = false
     private var refreshing = false
     private var active = false
     private var session = 0
-    private var pending: List<Channel>? = null
+    private var pending: ChannelIndex? = null
     private var dialog: AlertDialog? = null
     private lateinit var root: FrameLayout
     private lateinit var home: LinearLayout
@@ -56,6 +59,8 @@ class MainActivity : Activity() {
     private lateinit var sections: List<TextView>
     private lateinit var topSettings: View
     private lateinit var location: TextView
+    private lateinit var channelPanel: ChannelPanel
+    private lateinit var find: LinearLayout
     private lateinit var optionStrip: HorizontalScrollView
     private lateinit var options: LinearLayout
     private lateinit var homePage: HomePage
@@ -63,19 +68,36 @@ class MainActivity : Activity() {
     private lateinit var lock: ImageView
     private lateinit var search: EditText
     private lateinit var toolbar: LinearLayout
-    private lateinit var screen: WatchScreen
+    private val reception by lazy { Reception(this) }
+    private var playbackScreen: WatchScreen? = null
+    private val isPlayingFull get() = playbackScreen?.full == true
+    private val playerVisible get() = playbackScreen?.visible == true
+    private val miniVisible get() = playbackScreen?.mini == true
+    // The catalogue, guide and search don't need a video surface or subtitle controls.
+    private val screen: WatchScreen get() = playbackScreen ?: WatchScreen(
+        this, root, logos, health, ::backToGrid, ::zap, ::toggleFavorite, ::chooseSource,
+        ::quality, ::similar, ::toggleMini, ::record, ::programmes, ::captions, ::skipFailedTour, reception, tv
+    ).also {
+        playbackScreen = it
+        it.player.limit = prefs.getInt("limit", 0)
+        it.miniGuide = { timeline(true) }
+        it.schedule = schedule
+    }
     private val epgWorker = Executors.newSingleThreadExecutor()
     private var schedule = Schedule()
     private var preferencesPanel: SettingsPanel? = null
     private var confirmedOnly = false
     private val translation by lazy { GuideTranslation(this) {
         if (!isDestroyed && active && !adultSection) {
-            if (!screen.full && programmeSheet == null && preferencesPanel?.isShowing != true) {
+            if (!isPlayingFull && programmeSheet == null && preferencesPanel?.isShowing != true) {
                 // A translation changes the bound Show. Only rebuild lists that depend on the title.
                 if (tab == 0 || filters.query.isNotEmpty() || subset != null) render(false)
-                else adapter.refreshVisible(grid,titles = true)
+                else {
+                    adapter.refreshVisible(grid,titles = true)
+                    updateNextOnTv()
+                }
             }
-            if (screen.visible) screen.refreshInfo()
+            if (playerVisible) screen.refreshInfo()
             programmeSheet?.refresh(schedule,guideBusy)
             preferencesPanel?.refreshGuide(onlyIssue = true)
         }
@@ -87,8 +109,8 @@ class MainActivity : Activity() {
         val regions = schedule.shows.keys.mapNotNull { id ->
             byId[id]?.takeUnless { it.restricted }?.let { id to it.country }
         }.toMap()
-        translation.apply(schedule,guideCountry(),regions,priority ?: programmeSheet?.channelId ?: screen.player.channel?.id,
-            if (tab == 2 && !screen.full) guideTime else 0L)
+        translation.apply(schedule,guideCountry(),regions,priority ?: programmeSheet?.channelId ?: playbackScreen?.player?.channel?.id,
+            if (tab == 2 && !isPlayingFull) guideTime else 0L)
     }
     private var guideBusy = false
     private val guideAttempt = mutableMapOf<String,Long>()
@@ -97,11 +119,11 @@ class MainActivity : Activity() {
     private var pendingGuide = false
     private var pendingForce = false
     private var pendingCountry: String? = null
-    private fun guideCountry() = if (::screen.isInitialized && screen.full && !adultSection)
+    private fun guideCountry() = if (isPlayingFull && !adultSection)
         screen.player.channel?.country ?: filters.country.ifBlank { "RU" } else filters.country.ifBlank { "RU" }
     private val watchGuide = Runnable {
-        val channel = screen.player.channel
-        if (active && screen.visible && !adultSection && channel != null && !channel.restricted) {
+        val channel = playbackScreen?.player?.channel
+        if (active && playerVisible && !adultSection && channel != null && !channel.restricted) {
             loadGuide(network=autoCheck(),country=channel.country)
             if (channel.id in schedule.shows) translateGuide(channel.id)
         }
@@ -111,7 +133,6 @@ class MainActivity : Activity() {
     private var subset: Shelf? = null
     private var mine = ""
     private var playbackList = emptyList<Channel>()
-    private var byId = emptyMap<String, Channel>()
     private val library by lazy { Library(prefs) }
     private var recent = emptyList<String>()
     private var ordered = emptyList<String>()
@@ -124,12 +145,12 @@ class MainActivity : Activity() {
     private var waiting: Reminder? = null
     private var launchId: String? = null
     private var expanded = false
-    private val searching get() = toolbar.visibility != View.VISIBLE
+    private val searching get() = find.visibility == View.VISIBLE
     private val useRail get() = tv || resources.configuration.screenWidthDp >= 720 ||
         (resources.configuration.screenWidthDp >= 600 && resources.configuration.screenHeightDp < 480)
     private val pad get() = if (tv) 26 else 16
     private val checkVisible = Runnable {
-        if (active && !adultSection && !screen.visible && preferencesPanel?.isShowing != true &&
+        if (active && !adultSection && !playerVisible && preferencesPanel?.isShowing != true &&
             dialog?.isShowing != true && health.total - health.completed <= 12) {
             val visible = if (tab == 0) homePage.featured.take(if (Performance.light) 2 else 10) else {
                 val first = grid.firstVisiblePosition.coerceIn(0,adapter.count)
@@ -148,22 +169,21 @@ class MainActivity : Activity() {
     }
     private val tick = object: Runnable {
         override fun run() {
-            if (screen.visible) screen.refreshInfo()
+            if (playerVisible) screen.refreshInfo()
             programmeSheet?.refresh(schedule,guideBusy)
             preferencesPanel?.refreshGuide()
-            if (!screen.full && programmeSheet == null && preferencesPanel?.isShowing != true) render(false)
+            if (!isPlayingFull && programmeSheet == null && preferencesPanel?.isShowing != true) render(false)
             if (translation.target.isNotEmpty() && schedule.shows.isNotEmpty() && !adultSection && !guideBusy &&
                 System.currentTimeMillis() - lastTranslation >= 60000L) translateGuide()
             if (!adultSection && autoCheck()) {
                 loadGuide()
-                if (!refreshing && channels.isNotEmpty() && repository.due() && !screen.full) refresh(false)
+                if (!refreshing && channels.isNotEmpty() && repository.due() && !isPlayingFull) refresh(false)
             }
             main.postDelayed(this,30000)
         }
     }
 
     private fun deviceList(base:List<Channel>,now:Long):List<Channel> {
-        val reception=screen.player.reception
         return base.filter { !it.restricted && reception.confirmed(it,now) }
             .sortedByDescending { reception.record(it)?.time }
     }
@@ -173,7 +193,7 @@ class MainActivity : Activity() {
             guides.values.forEach { putAll(it.shows) }
             putAll(importedGuide.shows)
         })
-        screen.schedule=schedule
+        playbackScreen?.schedule=schedule
     }
 
     private var fileRevision=0
@@ -181,15 +201,15 @@ class MainActivity : Activity() {
         val token=++fileRevision
         importedGuide=Schedule()
         mergeSchedules()
-        if (rows.none { it.id.startsWith(PERSONAL) }) return
+        if (!catalog.hasPersonal) return
         epgWorker.execute {
             val result=repository.personal.schedule(rows)
             main.post {
                 if (isDestroyed || token!=fileRevision) return@post
                 importedGuide=result
                 mergeSchedules()
-                if (!screen.full) render(false)
-                if (screen.visible) screen.refreshInfo()
+                if (!isPlayingFull) render(false)
+                if (playerVisible) screen.refreshInfo()
                 programmeSheet?.refresh(schedule,guideBusy)
             }
         }
@@ -204,7 +224,7 @@ class MainActivity : Activity() {
     }
 
     private fun importFile(uri:android.net.Uri?,guide:Boolean) {
-        if (adultSection || screen.visible) { message(tr("Сначала закройте эфир","Close the player first"));return }
+        if (adultSection || playerVisible) { message(tr("Сначала закройте эфир","Close the player first"));return }
         if (uri!=null && uri.scheme!="content") return
         val snapshot=channels
         message(tr("Обработка…","Processing…"))
@@ -212,7 +232,7 @@ class MainActivity : Activity() {
             val result=runCatching {
                 val count=if(uri==null) { repository.personal.clear();0 }
                 else requireNotNull(contentResolver.openInputStream(uri)).use { repository.personal.install(it,guide,snapshot) }
-                count to repository.load()
+                count to ChannelIndex(repository.load())
             }
             main.post {
                 if(isDestroyed || adultSection) return@post
@@ -230,7 +250,7 @@ class MainActivity : Activity() {
     }
 
     private fun tvHealth() {
-        val r=screen.player.reception
+        val r=reception
         r.updateNetwork()
         val now=System.currentTimeMillis()
         val items=channels.filter { !it.restricted && it.id in favorites }
@@ -246,13 +266,13 @@ class MainActivity : Activity() {
             tr("Средний старт","Average startup")+"   "+(if (stats.isEmpty()) "—" else stats.map { it.delay }.average().toInt().toString()+tr(" мс"," ms")),
             tr("Среднее разрешение","Average height")+"   "+(if (stats.none { it.height>0 }) "—" else stats.filter { it.height>0 }.map { it.height }.average().toInt().toString()+"p")
         ).joinToString("\n\n")
-        dialog=AlertDialog.Builder(this).setTitle(tr("Состояние телевидения","TV health")).setMessage(message)
+        dialog=AlertDialog.Builder(this).setTitle(tr("Статистика избранных каналов","Favourite channel statistics")).setMessage(message)
             .setPositiveButton(tr("Проверить","Check")) {_,_-> preferencesPanel?.dismiss();checkMenu() }
             .setNeutralButton(tr("Обновить","Refresh")) {_,_-> refresh(true) }.setNegativeButton("OK",null).show()
     }
 
     private fun checkMenu() {
-        if (adultSection || screen.visible) { message(tr("Сначала закройте эфир","Close the player first"));return }
+        if (adultSection || playerVisible) { message(tr("Сначала закройте эфир","Close the player first"));return }
         val options=listOf(tr("Избранное","Favourites"),tr("Страна и фильтры","Country and filters"),
             tr("Личный плейлист","Personal playlist"),tr("Выбрать жанр","Choose genre"))
         fun ask(rows:List<Channel>) {
@@ -260,8 +280,8 @@ class MainActivity : Activity() {
             choose(tr("Каналов · ","Channels · ")+rows.size,listOf(
                 tr("Сигнал · без плеера","Signal · no player"),
                 tr("Показать первый кадр · расходует трафик","Decode first frame · uses data"))) { index ->
-                if (!adultSection && !screen.visible)
-                    dialog=checkChannels(rows,index==1,health,screen.player.reception) { if (active && !isDestroyed) render(false) }
+                if (!adultSection && !playerVisible)
+                    dialog=checkChannels(rows,index==1,health,reception) { if (active && !isDestroyed) render(false) }
             }
         }
         choose(tr("Проверить мои каналы","Check my channels"),options) { i ->
@@ -289,6 +309,21 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         Performance.configure(this)
+        // Start reading while Android builds the first window. Results post back after onCreate.
+        worker.execute {
+            val result = runCatching { ChannelIndex(repository.load()) }
+            main.post {
+                if (isDestroyed) return@post
+                result.onSuccess {
+                    applyChannels(it)
+                    if (repository.due()) refresh(false)
+                }.onFailure {
+                    android.util.Log.e("Volna", "Catalogue load failed", it)
+                    empty.text = tr("Не удалось открыть список. Обновите каталог в настройках.", "Could not open the list. Refresh the catalogue in Settings.")
+                    refresh(true)
+                }
+            }
+        }
         settingsState.release = Updates.cached(prefs)
         releaseWorker.execute { Updates.clean(applicationContext) }
         favorites = prefs.getStringSet("favorites", emptySet()).orEmpty().toSet()
@@ -304,47 +339,33 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION")
             home.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
                 insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
-            if (::screen.isInitialized && screen.mini) root.post { reserveMini() }
+            if (miniVisible) root.post { reserveMini() }
             insets
         }
         buildHome()
+        epgWorker.execute { homePage.prepareArtwork() }
         empty.text = tr("Открываем каталог…", "Opening channels…")
-        screen = WatchScreen(this, root, logos, health, ::backToGrid, ::zap, ::toggleFavorite, ::chooseSource, ::quality, ::similar, ::toggleMini, ::record, ::programmes, ::captions, ::skipFailedTour)
         channelView=prefs.getInt("channelView",0).coerceIn(0,if(Performance.light) 1 else 2)
-        screen.player.limit = prefs.getInt("limit", 0)
-        screen.miniGuide={ timeline(true) }
         Languages.shared.ready = {
             if (!isDestroyed) {
                 if (translation.target.isNotEmpty()) translateGuide()
-                if (screen.player.captions.target.isNotEmpty()) screen.player.captions.refreshTranslation()
+                playbackScreen?.player?.captions?.let { if (it.target.isNotEmpty()) it.refreshTranslation() }
             }
         }
         logos.trim()
         home.setBackgroundColor(ink)
-        adapter.reception = screen.player.reception
+        adapter.reception = reception
         setContentView(root)
         resize()
         render()
-        worker.execute {
-            val result = runCatching { repository.load() }
-            main.post {
-                if (isDestroyed) return@post
-                result.onSuccess {
-                    applyChannels(it)
-                    if (repository.due()) refresh(false)
-                }.onFailure {
-                    android.util.Log.e("Volna", "Catalogue load failed", it)
-                    empty.text = tr("Не удалось открыть список. Обновите каталог в настройках.", "Could not open the list. Refresh the catalogue in Settings.")
-                    refresh(true)
-                }
-            }
-        }
     }
 
-
     private fun buildHome() {
+        channelPanel=ChannelPanel(this,tv,prefs,{ picker().location() },{ showSearch(true) },
+            ::channelAction,::moreChannelActions).apply { appear(false) }
         toolbar=line().apply {padding(0,3)}
-        toolbar.place(efirnoLogo(),dp(115),dp(48),right=4)
+        val compactHeader = !tv && resources.configuration.screenWidthDp < 360
+        toolbar.place(efirnoLogo(),dp(if (compactHeader) 92 else 115),dp(48),right=4)
         location=action("") { picker().location() }.apply {
             textSize=13f; padding(6,0);setTextColor(mint)
             gravity=Gravity.CENTER_VERTICAL
@@ -352,7 +373,14 @@ class MainActivity : Activity() {
             compoundDrawablePadding=dp(4)
             background=states(0)
         }
-        toolbar.place(location,0,dp(48),1f)
+        if (tv) {
+            location.maxWidth = dp(260)
+            toolbar.place(location, WRAP, dp(48))
+            toolbar.place(Space(this), 0, dp(48), 1f)
+        } else {
+            toolbar.place(location,0,dp(48),1f)
+            toolbar.place(channelPanel.location.apply { appear(false) },0,dp(48),1f)
+        }
         if(tv) toolbar.place(TextClock(this).apply {
             setTextColor(muted);textSize=16f;format12Hour="HH:mm";format24Hour="HH:mm"
         },right=12)
@@ -366,7 +394,7 @@ class MainActivity : Activity() {
             filters=filters.copy(query=searchTerms(it))
             render()
         }.apply {
-            setOnFocusChangeListener { _, _ -> if (::screen.isInitialized && searching) updateStrip() }
+            setOnFocusChangeListener { _, _ -> if (::find.isInitialized && searching) updateStrip() }
             setOnEditorActionListener { _,_,_ ->
                 keyboard(false)
                 if(this@MainActivity.filters.onlineOnly) checkGroup(false)
@@ -374,7 +402,7 @@ class MainActivity : Activity() {
                 true
             }
         }
-        val find=line().apply {
+        find=line().apply {
             visibility=View.GONE
             padding(0,5)
             place(search,0,dp(48),1f)
@@ -402,23 +430,28 @@ class MainActivity : Activity() {
         options=line()
         optionStrip=rail(options)
         count=text("",12,muted,true).apply { gravity=Gravity.CENTER_VERTICAL; }
-        adapter=ChannelGrid(this,logos,health,::toggleFavorite,::menu)
+        adapter=ChannelGrid(this,logos,health,::toggleFavorite,::menu,tv)
         grid = GridView(this).apply {
             adapter = this@MainActivity.adapter
             setPadding(0, dp(2), 0, dp(20))
             clipToPadding = false
-            verticalSpacing = dp(9)
+            verticalSpacing = dp(if (tv) 7 else 9)
             horizontalSpacing = dp(10)
             selector = ColorDrawable(Color.TRANSPARENT)
             isVerticalScrollBarEnabled = true
             setOnItemClickListener { _, _, pos, _ -> openResult(pos) }
             onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent:AdapterView<*>?,v:View?,pos:Int,id:Long) {
+                    updateNextOnTv()
                     if (channelView==2 && hasFocus()) this@MainActivity.adapter.channels.getOrNull(pos)?.let { preview(it,false) }
                 }
-                override fun onNothingSelected(parent:AdapterView<*>?) { cancelPreview(false) }
+                override fun onNothingSelected(parent:AdapterView<*>?) {
+                    channelPanel.next.text = ""
+                    cancelPreview(false)
+                }
             }
             setOnFocusChangeListener { _,focused ->
+                updateNextOnTv()
                 if (focused && channelView==2) this@MainActivity.adapter.channels.getOrNull(selectedItemPosition)?.let { preview(it,false) }
                 else cancelPreview(false)
             }
@@ -448,7 +481,7 @@ class MainActivity : Activity() {
                 }
             }
         }
-        homePage=HomePage(this,logos,::openChannel,::menu,{ genres ->
+        homePage=HomePage(this,logos,::openChannel,::menu,::openWorld,{ genres ->
             filters=savedFilters().copy(genres=genres)
             setTab(1)
         },{ shelf ->
@@ -467,13 +500,16 @@ class MainActivity : Activity() {
             place(toolbar,MATCH)
             place(find,MATCH)
             place(optionStrip,MATCH,bottom=3)
+            if (!channelPanel.layout.bottom) place(channelPanel,MATCH)
             place(deck,MATCH,0,1f)
+            if (channelPanel.layout.bottom) place(channelPanel,MATCH)
         }
         bar=line(true)
         home.place(bar,MATCH,0,1f)
     }
 
     private fun resize() {
+        lastNavStyle = -1
         val rail=useRail
         bar.removeAllViews()
         navigation.removeAllViews()
@@ -509,11 +545,24 @@ class MainActivity : Activity() {
     }
 
     private var channelView=0
+    private fun updateNextOnTv() {
+        if (!tv) return
+        val label = channelPanel.next
+        val channel = if (tab == 1 && !adultSection && grid.hasFocus())
+            adapter.channels.getOrNull(grid.selectedItemPosition) else null
+        val now = System.currentTimeMillis()
+        val next = channel?.let { c ->
+            if (adapter.shows[c.id]?.onAir(now) == true) schedule.next(c.id, now) else null
+        }
+        label.text = if (next == null) "" else tr("Далее", "Up next") + "  " +
+            next.hours().substringBefore('–') + "   " + next.displayTitle
+    }
+
     private var previewTask:Runnable?=null
     private fun cancelPreview(close:Boolean=true) {
         previewTask?.let(main::removeCallbacks)
         previewTask=null
-        if (close && screen.player.previewing) {
+        if (close && playbackScreen?.player?.previewing == true) {
             screen.hide()
             reserveMini()
         }
@@ -521,11 +570,11 @@ class MainActivity : Activity() {
 
     private fun preview(c:Channel, manual:Boolean) {
         cancelPreview(false)
-        if (screen.full || c.restricted || (screen.visible && !screen.player.previewing) || adultSection || tab!=1) return
+        if (isPlayingFull || c.restricted || (playerVisible && playbackScreen?.player?.previewing != true) || adultSection || tab!=1) return
         if (Performance.light) { if (manual) message(tr("Предпросмотр отключён в экономном режиме","Preview disabled in Light mode"));return }
         if (!manual && (!autoCheck() || !prefs.getBoolean("preview.auto",false) || channelView!=2)) return
         val task=Runnable {
-            if (!active || screen.full || tab!=1 || adultSection || isDestroyed ||
+            if (!active || isPlayingFull || tab!=1 || adultSection || isDestroyed ||
                 preferencesPanel?.isShowing==true || dialog?.isShowing==true || byId[c.id]?.restricted!=false) return@Runnable
             if (!manual && (!grid.hasFocus() || adapter.channels.getOrNull(grid.selectedItemPosition)?.id!=c.id ||
                     !autoCheck() || channelView!=2)) return@Runnable
@@ -539,7 +588,7 @@ class MainActivity : Activity() {
     private fun reserveMini() {
         val w=resources.configuration.screenWidthDp
         val wide=w>=740 || (w>=600 && resources.configuration.screenHeightDp<480)
-        val mini=screen.mini
+        val mini=miniVisible
         val reserve=if(mini && wide) dp((w*0.4f).toInt()) else 0
         content.setPadding(dp(pad),dp(if(tv) 8 else 1),dp(pad)+reserve,if(mini && !wide) dp(122) else 0)
         grid.numColumns=if(mini || tab==1 && channelView!=0 && !adultSection) 1 else ((w-(if(useRail) 82 else 0))/344).coerceIn(1,4)
@@ -547,12 +596,12 @@ class MainActivity : Activity() {
     }
 
     private fun toggleMini() {
-        if(adultSection || !screen.visible || tour != null) return
-        if (screen.player.previewing) {
+        if(adultSection || !playerVisible || tour != null) return
+        if (playbackScreen?.player?.previewing == true) {
             screen.player.channel?.let { watch(it,adapter.channels) }
             return
         }
-        val mini=!screen.mini
+        val mini=!miniVisible
         home.appear(mini)
         screen.compact(mini)
         reserveMini()
@@ -560,28 +609,51 @@ class MainActivity : Activity() {
             if(tab==0) tab=1
             render(false)
             focusContent()
+            val playing = screen.player.channel?.id
+            val position = adapter.channels.indexOfFirst { it.id == playing }
+            if (position >= 0) grid.setSelection(position)
         }
     }
 
     private fun focusContent() {
-        if (screen.full) return
+        if (isPlayingFull) return
         if(tab==0) homePage.first?.requestFocus()
         else if(adapter.count==0) empty.requestFocus() else grid.requestFocus()
     }
 
+    private var lastNavStyle = -1
+    private val sectionIcons = intArrayOf(R.drawable.ic_home, R.drawable.ic_channels,
+        R.drawable.ic_guide, R.drawable.ic_mine, R.drawable.ic_settings)
     private fun updateNav() {
         navigation.appear(!adultSection && !searching)
         topSettings.appear(!useRail || searching || adultSection)
+        val style = tab * 4 + (if (tv && expanded) 2 else 0) + (if (resources.configuration.screenWidthDp < 360) 1 else 0)
+        if (style == lastNavStyle) return
+        lastNavStyle = style
         sections.forEachIndexed { index,v ->
             val selected=index==tab
             val color=if(selected) mint else muted
             val large=tv && expanded
-            v.textSize=if(large) 16f else if(resources.configuration.screenWidthDp<360) 10f else 11f
+            v.textSize=if(large) 16f else if(tv) 13f else if(resources.configuration.screenWidthDp<360) 10f else 11f
             v.padding(if(large) 12 else 0,1)
             v.gravity=if(large) Gravity.CENTER_VERTICAL else Gravity.CENTER
-            v.background=states(if(selected) deep else 0,14)
-            v.setTextColor(color)
-            v.symbol(listOf(R.drawable.ic_home,R.drawable.ic_channels,R.drawable.ic_guide,R.drawable.ic_mine,R.drawable.ic_tune)[index],color,22,!large)
+            v.symbol(sectionIcons[index],color,22,!large)
+            if (tv) {
+                if (!large) {
+                    // TextView pins its top drawable to the padding, independent of text gravity.
+                    val width = v.paint.measureText(v.text.toString())
+                    if (width > dp(62)) v.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,v.textSize*dp(62)/width)
+                    val inset = ((v.layoutParams.height - dp(25) - v.lineHeight)/2).coerceAtLeast(0)
+                    v.setPadding(0,inset,0,inset)
+                }
+                v.background=focusBackground(0,14,selected)
+                val colors=focusColors(color)
+                v.setTextColor(colors)
+                v.compoundDrawableTintList=colors
+            } else {
+                v.background=states(if(selected) deep else 0,14)
+                v.setTextColor(color)
+            }
         }
     }
 
@@ -594,7 +666,7 @@ class MainActivity : Activity() {
             settings(page)
         }
         resize()
-        screen.resize()
+        playbackScreen?.resize()
         render(false)
         root.post { reserveMini() }
     }
@@ -699,34 +771,41 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun applyChannels(result: List<Channel>) {
-        channels = result
-        readPersonalGuide(result)
-        byId=channels.associateBy { it.id }
+    private fun applyChannels(result: ChannelIndex) {
+        catalog = result
+        manualBatch = null
+        readPersonalGuide(channels)
         if (channels.none { !it.restricted && it.country == filters.country }) filters = Filters(country="")
         if(filters.region.isNotEmpty() && channels.none {it.country==filters.country && filters.region in it.regions}) filters=Filters(country=filters.country)
         // Start reading cached listings before binding the first screen.
         loadGuide(network = autoCheck())
         render()
+        if (!reportedCatalogue && channels.isNotEmpty()) {
+            reportedCatalogue = true
+            root.postOnAnimation { if (!isDestroyed) reportFullyDrawn() }
+        }
         launchChannel()
-        if (tv && toolbar.visibility == View.VISIBLE && !navigation.hasFocus() && !options.hasFocus() && !search.hasFocus() && !grid.hasFocus() && !screen.full && dialog?.isShowing != true && preferencesPanel?.isShowing != true)
+        if (tv && !searching && !channelPanel.hasFocus() && !navigation.hasFocus() && !options.hasFocus() && !search.hasFocus() && !grid.hasFocus() && !isPlayingFull && dialog?.isShowing != true && preferencesPanel?.isShowing != true)
             focusContent()
         queueChecks()
     }
 
+    private var reportedCatalogue = false
     private fun refresh(manual: Boolean, direct: Boolean = false) {
         if (refreshing) { if (manual) message(tr("Обновление уже идёт", "Already refreshing")); return }
         refreshing = true
         if (manual) message(tr("Обновляем каталог в фоне", "Refreshing the catalogue"))
         val needsRows = channels.isEmpty()
         worker.execute {
-            val result = runCatching { repository.refresh(direct) ?: if (needsRows) repository.load() else null }
+            val result = runCatching {
+                (repository.refresh(direct) ?: if (needsRows) repository.load() else null)?.let(::ChannelIndex)
+            }
             main.post {
                 if (isDestroyed) return@post
                 refreshing = false
                 result.onSuccess {
                     if (it != null) {
-                        if (screen.visible) pending = it else applyChannels(it)
+                        if (playerVisible) pending = it else applyChannels(it)
                     }
                     if (manual) message(if (it == null) tr("Каталог уже актуален","Catalogue is up to date")
                         else tr("Каталог обновлён", "Catalogue updated"))
@@ -769,7 +848,7 @@ class MainActivity : Activity() {
 
     private fun scope(f:Filters): List<Channel> {
         val simple=f.copy(query="",guideOnly=false,onlineOnly=false,favoritesOnly=false)
-        val rows=channels.filter { it.restricted==adultSection && simple.matches(it,adultSection,favorites) }
+        val rows=catalog.forCountry(f.country).filter { it.restricted==adultSection && simple.matches(it,adultSection,favorites) }
         return if(f.national && f.region.isNotBlank()) rows.sortedBy { f.region !in it.regions } else rows
     }
 
@@ -792,26 +871,155 @@ class MainActivity : Activity() {
                 } }.map { it.first }
         }
 
+    private fun openWorld(code: String?) {
+        // A trip from the home row never replaces the saved country, region or feed time.
+        fun visit(country: String) {
+            if (adultSection || tab != 0) return
+            worldReturnTag = HomePage.worldTag(code)
+            filters = Filters(country = country)
+            confirmedOnly = false
+            setTab(1)
+            loadGuide(network = autoCheck())
+        }
+        if (code == null) picker().browseCountries(::visit) else visit(code)
+    }
+
     private fun setTab(index:Int) {
+        // Hiding the previous page can temporarily give the side menu focus.
+        val fromMenu = tv && navigation.hasFocus()
         cancelPreview()
         tab=index
         reserveMini()
         subset=null
         guideTime=0
-        if(!adultSection && (index==0 || index==3)) filters=savedFilters()
+        val restore = if (index == 0) worldReturnTag else null
+        if(!adultSection && (index==0 || index==3)) {
+            filters=savedFilters()
+            worldReturnTag=null
+        }
+        if (restore != null) loadGuide(network = autoCheck())
         if(index==2) loadGuide()
         if (translation.target.isNotEmpty() && schedule.shows.isNotEmpty()) translateGuide()
         render()
-        if(index==0) homePage.scroll.post { homePage.scroll.scrollTo(0,0) }
+        if(index==0 && restore == null) homePage.scroll.post { homePage.scroll.scrollTo(0,0) }
         if (tv) {
-            if (navigation.hasFocus()) sections[index].requestFocus() else focusContent()
+            if (fromMenu) sections[index].requestFocus()
+            else if (restore == null || homePage.body.findViewWithTag<View>(restore)?.requestFocus() != true)
+                focusContent()
         }
+    }
+
+    private fun channelModes() = listOf(tr("Карточки","Cards"),tr("Список","List"),tr("Обзор","Browse"))
+
+    private fun chooseChannelLayout() {
+        val modes = channelModes()
+        choose(tr("Вид каналов","Channel layout"),modes,channelView) { i ->
+            if (i==2 && Performance.light) {
+                message(tr("Включите сбалансированный режим для предпросмотра","Choose Balanced to enable preview"))
+                return@choose
+            }
+            cancelPreview()
+            channelView=i
+            prefs.edit().putInt("channelView",i).apply()
+            reserveMini()
+            render(false)
+            if (i==2) {
+                message(if(tv) tr("Меню канала → Предпросмотр. Автозапуск доступен в настройках.","Channel menu → Preview. Auto preview is in settings.")
+                    else tr("Коснитесь канала для обзора, ещё раз — для просмотра","Tap once to preview, again to watch"))
+                focusContent()
+            }
+        }
+    }
+
+    private fun channelButtons(): List<PanelButton> {
+        val count = filters.genres.size + if (filters.minHeight > 0) 1 else 0
+        val shelf = subset?.takeUnless { it == Shelf.STARTED }
+        return channelPanel.layout.order.mapNotNull { tool ->
+            when (tool) {
+                ChannelTool.LAYOUT -> PanelButton(tool,channelModes()[channelView],false)
+                ChannelTool.FILTERS -> PanelButton(tool,tool.title + if (count > 0) " · $count" else "",count > 0)
+                ChannelTool.SIGNAL -> PanelButton(tool,
+                    if (filters.onlineOnly) tr("С сигналом","With signal") else tool.title,filters.onlineOnly)
+                ChannelTool.DEVICE -> PanelButton(tool,shelf?.title ?: tool.title,shelf != null)
+                ChannelTool.STARTED -> PanelButton(tool,tool.title,subset == Shelf.STARTED)
+                ChannelTool.CAPTIONS -> PanelButton(tool,tool.title,confirmedOnly)
+                ChannelTool.TOUR -> if (searching) null else PanelButton(tool,tool.title,false)
+            }
+        }
+    }
+
+    private fun channelAction(tool: ChannelTool) {
+        when (tool) {
+            ChannelTool.LAYOUT -> chooseChannelLayout()
+            ChannelTool.FILTERS -> picker().genres(::good)
+            ChannelTool.SIGNAL -> {
+                val check = !filters.onlineOnly
+                if (check) subset = null
+                filters = filters.copy(onlineOnly = check)
+                render()
+                if (check) checkGroup(false)
+            }
+            ChannelTool.DEVICE -> {
+                subset = if (subset == null || subset == Shelf.STARTED) Shelf.DEVICE else null
+                if (subset == Shelf.DEVICE) filters = filters.copy(onlineOnly = false)
+                render()
+            }
+            ChannelTool.STARTED -> {
+                subset = if (subset == Shelf.STARTED) null else Shelf.STARTED
+                render()
+            }
+            ChannelTool.CAPTIONS -> { confirmedOnly = !confirmedOnly; render() }
+            ChannelTool.TOUR -> startTour()
+        }
+    }
+
+    private fun moreChannelActions(hidden: List<PanelButton>) {
+        val actions = linkedMapOf<String, () -> Unit>()
+        for ((tool,label,active) in hidden) {
+            val name = when {
+                tool == ChannelTool.LAYOUT -> tool.title + " · " + label
+                active && tool != ChannelTool.FILTERS -> tr("Снять","Clear") + " · " + label
+                else -> label
+            }
+            actions[name] = { channelAction(tool) }
+        }
+        if (channelButtons().any { it.active }) {
+            actions[tr("Сбросить фильтры","Clear filters")] = { subset = null; filtersReset(); render() }
+        }
+        if (filters.onlineOnly) actions[tr("Проверить ещё","Check more")] = { checkGroup(false) }
+        actions[tr("Что значат отметки сигнала?","What do signal labels mean?")] = { signalDialog() }
+        actions[tr("Настроить панель","Customize panel")] = {
+            dialog = editChannelPanel(channelPanel.layout) { value ->
+                val move = value.bottom != channelPanel.layout.bottom
+                channelPanel.save(value)
+                if (move) {
+                    content.removeView(channelPanel)
+                    content.addView(channelPanel,if (value.bottom) content.childCount else content.childCount - 1)
+                }
+                render(false)
+                if (tv) channelPanel.post { channelPanel.focus() }
+            }
+        }
+        choose(count.text.toString(),actions.keys.toList()) { actions.values.elementAt(it).invoke() }
     }
 
     private fun updateStrip() {
         val f=filters
         val key=listOf(tab,channelView,subset,mine,if (tab==2) adapter.count else 0,confirmedOnly,f.genres,f.minHeight,f.onlineOnly,guideTime,searching,adultSection,if(tab==2) System.currentTimeMillis()/3600000L else 0L).joinToString()
-        optionStrip.appear(tab!=0 && !(searching && resources.configuration.screenHeightDp < 420 && search.hasFocus()))
+        val channelsTab = tab == 1 && !adultSection
+        val hideTools = searching && resources.configuration.screenHeightDp < 420 && search.hasFocus()
+        toolbar.appear(!searching && !(channelsTab && tv))
+        if (!tv) {
+            channelPanel.location.appear(channelsTab)
+            location.appear(!channelsTab)
+        }
+        channelPanel.appear(channelsTab && !hideTools)
+        optionStrip.appear(tab != 0 && !channelsTab && !hideTools)
+        if (channelsTab) {
+            lastStrip = ""
+            channelPanel.bind(location.text.toString(),searching,channelButtons())
+            return
+        }
         if(lastStrip==key) return
         lastStrip=key
         // Keep the focused view attached. Detaching it makes Android focus the first sidebar entry.
@@ -832,7 +1040,7 @@ class MainActivity : Activity() {
                 setOnClickListener { click() }
                 padding(if (narrow) 9 else 12,5)
                 textSize=if (narrow) 13f else 14f
-                if(iconId!=0 && (!narrow || id == "tour")) symbol(iconId,if(selected) mint else muted,18)
+                if(iconId!=0 && !narrow) symbol(iconId,if(selected) mint else muted,18)
                 else setCompoundDrawables(null,null,null,null)
                 background=states(if(selected) deep else panel,12)
                 setTextColor(if(selected) mint else bright)
@@ -840,9 +1048,6 @@ class MainActivity : Activity() {
             if (existing != null) kept = true
             else options.addView(button,slot,LinearLayout.LayoutParams(WRAP,dp(45)).apply { rightMargin=dp(7) })
             slot++
-        }
-        fun worldTourButton() {
-            chip(tr("Вокруг света","World tour"), false, R.drawable.ic_shuffle, "tour") { startTour() }
         }
         if(adultSection) {
             chip(tr("Закрыть 18+", "Lock 18+"),true,R.drawable.ic_lock) { relock() }
@@ -863,31 +1068,7 @@ class MainActivity : Activity() {
                 dialog=AlertDialog.Builder(this).setTitle(tr("Очистить историю?", "Clear watch history?")).setNegativeButton(tr("Отмена", "Cancel"),null)
                     .setPositiveButton(tr("Очистить", "Clear")) {_,_-> recent=emptyList(); library.store("recent",recent); lastStrip=""; render() }.show()
             }
-        } else if(tab!=0) {
-            if (tab==1) {
-                val modes=listOf(tr("Карточки","Cards"),tr("Список","List"),tr("Обзор","Browse"))
-                chip(modes[channelView],channelView!=0,R.drawable.ic_channels,"layout") {
-                    choose(tr("Вид каналов","Channel layout"),modes,channelView) { i ->
-                        if (i==2 && Performance.light) {
-                            message(tr("Включите сбалансированный режим для предпросмотра","Choose Balanced to enable preview"))
-                            return@choose
-                        }
-                        cancelPreview()
-                        channelView=i
-                        prefs.edit().putInt("channelView",i).apply()
-                        reserveMini()
-                        render(false)
-                        if (i==2) {
-                            message(if(tv) tr("Меню канала → Предпросмотр. Автозапуск доступен в настройках.","Channel menu → Preview. Auto preview is in settings.")
-                                else tr("Коснитесь канала для обзора, ещё раз — для просмотра","Tap once to preview, again to watch"))
-                            focusContent()
-                        }
-                    }
-                }
-            }
-            if(tab==1 && subset!=Shelf.DEVICE) chip(Shelf.DEVICE.title,false,R.drawable.ic_signal,"device") {
-                subset=Shelf.DEVICE;render()
-            }
+        } else if(tab==2) {
             if(subset!=null) chip(subset!!.title,true,R.drawable.ic_close,"subset") { subset=null; render() }
             val active=f.genres.isNotEmpty() || f.minHeight>0 || f.onlineOnly
             val label=when(f.genres.size) {
@@ -901,40 +1082,26 @@ class MainActivity : Activity() {
                 if(f.onlineOnly) chip(tr("Есть сигнал", "Signal found"),true,R.drawable.ic_signal,"signal") { signalDialog() }
                 chip(tr("Сбросить", "Reset"),false,R.drawable.ic_close) { filtersReset();render() }
             }
-            if(tab==2) {
-                chip(tr("Сетка","Timeline"),false,R.drawable.ic_channels,"timeline") { timeline(false) }
-                chip(tr("Гид","Guide") + " · " + adapter.count,false,R.drawable.ic_guide,"report") { settings(3) }
-                if (subset != Shelf.PICKS && (recent.isNotEmpty() || favorites.isNotEmpty()))
-                    chip(Shelf.PICKS.title,id="picks") { subset=Shelf.PICKS;render() }
-                chip(tr("Сейчас", "Now"),guideTime==0L) { guideTime=0;render();translateGuide() }
-                val start=System.currentTimeMillis()/3600000L*3600000L
-                val date=java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT)
-                for(i in 1..24) {
-                    val t=start+i*3600000L
-                    val name=date.format(java.util.Date(t))
-                    chip(if(name=="00:00") tr("Завтра · 00:00", "Tomorrow · 00:00") else name,t==guideTime, id="time:$t") { guideTime=t;render();translateGuide() }
-                }
-            } else if(subset==null && !f.onlineOnly) {
-                chip(tr("Сигнал", "Signal"),false,R.drawable.ic_signal,"signal") {
-                    if(filters.onlineOnly) signalDialog() else { filters=filters.copy(onlineOnly=true);render();checkGroup(false) }
-                }
-                if (narrow && !searching) worldTourButton()
-                if(!searching) chip(tr("Только началось", "Just started"),id="subset") { subset=Shelf.STARTED; render() }
+            chip(tr("Сетка","Timeline"),false,R.drawable.ic_channels,"timeline") { timeline(false) }
+            chip(tr("Гид","Guide") + " · " + adapter.count,false,R.drawable.ic_guide,"report") { settings(3) }
+            if (subset != Shelf.PICKS && (recent.isNotEmpty() || favorites.isNotEmpty()))
+                chip(Shelf.PICKS.title,id="picks") { subset=Shelf.PICKS;render() }
+            chip(tr("Сейчас", "Now"),guideTime==0L) { guideTime=0;render();translateGuide() }
+            val start=System.currentTimeMillis()/3600000L*3600000L
+            val date=java.text.SimpleDateFormat("HH:mm",java.util.Locale.ROOT)
+            for(i in 1..24) {
+                val t=start+i*3600000L
+                val name=date.format(java.util.Date(t))
+                chip(if(name=="00:00") tr("Завтра · 00:00", "Tomorrow · 00:00") else name,t==guideTime, id="time:$t") { guideTime=t;render();translateGuide() }
             }
         }
-        if (tab == 1 && !adultSection) chip(if (confirmedOnly) tr("Снять CC","Clear CC") else tr("Были субтитры","Seen with CC"),
-            confirmedOnly,R.drawable.ic_cc,"verifiedcc") {
-            confirmedOnly = !confirmedOnly
-            render()
-        }
-        if (tab == 1 && !adultSection && !searching && (!narrow || subset != null || f.onlineOnly)) worldTourButton()
         if (focused != null && !kept) {
             if (slot > 0) options.getChildAt(oldSlot.coerceIn(0,slot-1)).requestFocus()
             options.removeView(focused)
         }
         options.place(count,WRAP,dp(44),left=5,right=5)
         optionStrip.post {
-            if (lastStrip != key || screen.full) return@post
+            if (lastStrip != key || isPlayingFull) return@post
             val button = options.focusedChild
             if (button != null) {
                 val edge = (button.right - optionStrip.width + dp(8)).coerceAtLeast(0)
@@ -944,7 +1111,7 @@ class MainActivity : Activity() {
     }
 
     private fun render(resetPosition:Boolean=true) {
-        if (::screen.isInitialized && screen.player.previewing && (tab!=1 || adultSection || searching)) cancelPreview()
+        if (playbackScreen?.player?.previewing == true && (tab!=1 || adultSection || searching)) cancelPreview()
         val returnToResults = grid.hasFocus() || empty.hasFocus()
         val f=filters
         val now=System.currentTimeMillis()
@@ -972,7 +1139,7 @@ class MainActivity : Activity() {
                 else -> schedule.current(c.id,now)
             }
             if(show!=null) shows[c.id]=show
-            (tab != 1 || adultSection || !confirmedOnly || screen.player.reception.captions(c)) && (tab!=2 || show!=null) && (!f.onlineOnly || good(c)) &&
+            (tab != 1 || adultSection || !confirmedOnly || reception.captions(c)) && (tab!=2 || show!=null) && (!f.onlineOnly || good(c)) &&
                 (f.query.isEmpty() || matchesTerms(c.searchKey,f.query) || (show!=null && matchesTerms(show.key,f.query)))
         }
         adapter.channels=if(f.query.isEmpty()) rows else rows.sortedBy { c ->
@@ -983,18 +1150,21 @@ class MainActivity : Activity() {
             }
         }
         adapter.guideMode=tab==2
+        adapter.cards = tab == 1 && channelView == 0 && !adultSection
         adapter.favorites=favorites
         adapter.shows=shows
-        adapter.notifyDataSetChanged()
-        if(resetPosition) grid.setSelection(0)
+        if (!atHome || returnToResults) adapter.notifyDataSetChanged()
+        if(resetPosition && !atHome) grid.setSelection(0)
         if(atHome) {
             val shelves=linkedMapOf<Shelf,List<Channel>>()
             for(kind in Shelf.values()) {
-                if(kind==Shelf.LOCAL && f.country.isBlank()) continue
+                if (kind == Shelf.LOCAL && f.country.isBlank()) continue
+                if (kind == Shelf.PICKS && favorites.isEmpty() && recent.isEmpty()) continue
+                if (schedule.shows.isEmpty() && kind in listOf(Shelf.PICKS,Shelf.LIVE,Shelf.STARTED,Shelf.SOON,Shelf.HOUR)) continue
                 val section=byShelf(scope,kind,now)
                 if (section.isNotEmpty()) shelves[kind]=section
             }
-            homePage.bind(shelves,schedule,now,!useRail || screen.mini,resetPosition)
+            homePage.bind(shelves,schedule,now,!useRail || miniVisible,resetPosition,countries,f.country,tv,f.region)
         }
         homePage.scroll.appear(atHome && scope.isNotEmpty())
         grid.appear(!atHome && rows.isNotEmpty())
@@ -1015,17 +1185,18 @@ class MainActivity : Activity() {
             selected!=null -> tr("Передач пока нет. Нажмите, чтобы открыть каналы.", "No shows yet. Select to open channels.")
             else -> tr("Совпадений нет. Нажмите, чтобы снять фильтры и сохранить страну и регион.", "No matches. Select to clear filters and keep your region.")
         }
-        val placeName = Labels.area(f.region).ifEmpty { Labels.country(f.country).ifBlank { tr("Все страны", "All countries") } }
+        val placeName = Labels.area(f.region).ifEmpty { Labels.compactCountry(f.country).ifBlank { tr("Все страны", "All countries") } }
         location.text=if(adultSection) "18+" else if(!useRail && placeName.endsWith(" область"))
             placeName.removeSuffix(" область")+" обл." else placeName
         location.contentDescription=tr("Мой регион · ", "My region · ")+placeName
         lock.appear(adultSection)
-        if (returnToResults && !atHome && !screen.full && !search.hasFocus()) {
+        if (returnToResults && !atHome && !isPlayingFull && !search.hasFocus()) {
             if (rows.isEmpty()) empty.requestFocus() else grid.requestFocus()
         }
         updateNav()
         updateStrip()
         updateCount()
+        updateNextOnTv()
         if (resetPosition) queueChecks()
     }
 
@@ -1038,19 +1209,19 @@ class MainActivity : Activity() {
         if (active && !adultSection && !filters.onlineOnly && prefs.getBoolean("probe.visible",false)) main.postDelayed(checkVisible, 650L)
     }
 
+    private var manualBatch: Pair<Filters,Int>? = null
     private fun updateCount() {
-        count.text = when {
+        val checked = manualBatch?.takeIf { it.first == filters && filters.onlineOnly && tab == 1 }?.second
+        val label = when {
             adultSection -> adapter.count.toString()
             health.running -> (if (resources.configuration.screenWidthDp <= 380) tr("Сеть  ", "Network  ") else tr("Проверка  ", "Checking  ")) + health.completed + "/" + health.total
+            checked != null && tv -> tr("В списке ","Listed ") + adapter.count + tr(" · проверено "," · checked ") + checked
             guideBusy -> tr("Программа…", "Guide…")
-            Lang.english -> adapter.count.toString() + if (adapter.count == 1) " channel" else " channels"
-            else -> adapter.count.toString() + "  канал" + when {
-                adapter.count % 100 in 11..14 -> "ов"
-                adapter.count % 10 == 1 -> ""
-                adapter.count % 10 in 2..4 -> "а"
-                else -> "ов"
-            }
+            else -> Labels.channelCount(adapter.count)
         }
+        if (count.text != label) count.text = label
+        if (tab == 1 && !adultSection && channelPanel.count.text != count.text)
+            channelPanel.count.text = count.text
     }
 
     private fun showListings(country: String, result: Schedule) {
@@ -1063,12 +1234,11 @@ class MainActivity : Activity() {
             guideAttempt.remove(oldest)
         }
         mergeSchedules()
-        screen.schedule = schedule
         translateGuide()
         preferencesPanel?.refreshGuide()
-        if (screen.visible) screen.refreshInfo()
+        if (playerVisible) screen.refreshInfo()
         programmeSheet?.refresh(schedule,guideBusy)
-        if (!screen.full && programmeSheet == null && preferencesPanel?.isShowing != true) render(false)
+        if (!isPlayingFull && programmeSheet == null && preferencesPanel?.isShowing != true) render(false)
     }
 
     private fun loadGuide(force: Boolean = false, network: Boolean = true, country: String = guideCountry()) {
@@ -1086,7 +1256,7 @@ class MainActivity : Activity() {
         }
         val interval = if (guides[country]?.hasCurrent(now) == true) 3600000L else 180000L
         if (!force && now - (guideAttempt[country] ?: 0L) in 0 until interval) return
-        val snapshot = channels
+        val snapshot = catalog.forCountry(country)
         if (network) guideAttempt[country] = now
         guideBusy = true
         settingsState.guideFeedback = Labels.country(country)
@@ -1118,7 +1288,7 @@ class MainActivity : Activity() {
                 pendingForce = false
                 if (retry || nextRegion != null) loadGuide(again,retry,nextRegion ?: guideCountry())
                 programmeSheet?.refresh(schedule,guideBusy)
-                if (result?.shows.isNullOrEmpty() && !screen.full && programmeSheet == null && preferencesPanel?.isShowing != true) render(false)
+                if (result?.shows.isNullOrEmpty() && !isPlayingFull && programmeSheet == null && preferencesPanel?.isShowing != true) render(false)
                 if (force && active && !adultSection && country == guideCountry()) {
                     val count = guides[country]?.shows.orEmpty().count { (_, shows) -> shows.any { it.onAir(System.currentTimeMillis()) } }
                     val feedback = if (count > 0) tr("Каналов с программой сейчас — ", "Channels with current listings — ") + count else tr("Нет свежей программы", "No current listings")
@@ -1168,10 +1338,10 @@ class MainActivity : Activity() {
     }
 
     private fun checkGroup(force: Boolean) {
-        if (adultSection || screen.full) return
+        if (adultSection || isPlayingFull) return
         val scope = filters.copy(onlineOnly = false)
         val now = System.currentTimeMillis()
-        val group = channels.filter { c ->
+        val group = catalog.forCountry(scope.country).filter { c ->
             !c.restricted && scope.matches(c, false, favorites, if (scope.query.isBlank())
                 schedule.current(c.id, now) else schedule.match(c.id, scope.query, now))
         }
@@ -1182,14 +1352,28 @@ class MainActivity : Activity() {
             seen.add(c.sources.first().url.substringAfter("://").substringBefore('/'))
         }
         val targets = distinct + rest
-        health.check(targets.take(36), force)
+        val batch = targets.asSequence().filterNot(health::checking).take(36).toList()
+        manualBatch = if (batch.isEmpty()) null else filters to batch.size
+        health.check(batch, force)
+        updateCount()
         if (targets.isEmpty() && filters.onlineOnly && !health.running) message(tr("Проверка завершена", "Checks complete"))
     }
 
     private fun signalDialog() {
         dialog = AlertDialog.Builder(this).setTitle(tr("Проверка сигнала", "Check signal"))
-            .setMessage(tr("«Есть сигнал» означает, что для HLS получен фрагмент, для DASH — описание потока. «Есть видео» — плеер показал кадр, «Стабильно» — источник выдержал 30 секунд просмотра. Доступность может меняться.\n\n", "Signal found means a media segment was received for HLS or a manifest for DASH. Video found means the player displayed a frame. Stable means 30 seconds played without stalls. Availability can change.\n\n") +
-                tr("Автопроверка включается в настройках эфира. Вручную проверяем до 36 каналов за раз с учётом фильтров.", "Enable automatic checks in Playback settings. Each manual check covers up to 36 matching channels."))
+            .setMessage(tr(
+                "Есть сигнал — источник ответил. Для HLS получен фрагмент, для DASH — описание потока.\n" +
+                "Есть видео — плеер показал первый кадр.\n" +
+                "Стабильно — 30 секунд без остановок. Надёжный — три таких просмотра.\n" +
+                "Нет ответа — проверка не удалась. Канал можно открыть вручную.\n\n" +
+                "«С сигналом» показывает результаты проверки за последние 30 минут. «Работает у меня» учитывает стабильные просмотры за 7 дней в этой сети.\n\n" +
+                "За раз проверяем до 36 каналов. Автопроверку можно включить в настройках эфира.",
+                "Signal found — received an HLS segment or a DASH manifest.\n" +
+                "Video found — the player displayed a frame.\n" +
+                "Stable — 30 seconds without stalls. Reliable — three such views.\n" +
+                "No response — the check failed. You can still try playing the channel.\n\n" +
+                "With signal shows checks from the past 30 minutes. Works for me uses stable playback on this network in the past 7 days.\n\n" +
+                "Check up to 36 channels at a time. Turn on automatic checks in Playback settings."))
             .setPositiveButton(tr("Проверить ещё", "Check more")) { _, _ -> checkGroup(false) }
             .setNeutralButton(tr("Заново", "Recheck")) { _, _ -> checkGroup(true) }
             .setNegativeButton(tr("Закрыть", "Close"), null).show()
@@ -1199,7 +1383,7 @@ class MainActivity : Activity() {
     private fun openResult(position: Int) {
         val c = adapter.channels.getOrNull(position) ?: return
         if (tab==1 && channelView==2 && !adultSection && !tv && !Performance.light &&
-            (!screen.visible || screen.player.previewing && screen.player.channel?.id!=c.id)) {
+            (!playerVisible || playbackScreen?.player?.previewing == true && screen.player.channel?.id!=c.id)) {
             preview(c,true)
             return
         }
@@ -1245,7 +1429,7 @@ class MainActivity : Activity() {
 
     private var activeTimeline:AlertDialog?=null
     private fun timeline(compact:Boolean) {
-        if(adultSection || compact && !screen.full) return
+        if(adultSection || compact && !isPlayingFull) return
         val now=System.currentTimeMillis()
         val snapshot=schedule
         val source=if (compact) (playbackList+scope(filters)).distinctBy { it.id } else
@@ -1266,7 +1450,7 @@ class MainActivity : Activity() {
         activeTimeline=board
         board.setOnDismissListener {
             if (activeTimeline===board) activeTimeline=null
-            if (active && !screen.full && tab==2 && !isDestroyed)
+            if (active && !isPlayingFull && tab==2 && !isDestroyed)
                 options.findViewWithTag<View>("timeline")?.requestFocus()
         }
     }
@@ -1274,9 +1458,9 @@ class MainActivity : Activity() {
     private fun programmes(c: Channel) {
         if (c.restricted || adultSection) return
         if (schedule.current(c.id,System.currentTimeMillis()) == null) loadGuide(country=c.country)
-        val list = if (screen.full) playbackList else adapter.channels
+        val list = if (isPlayingFull) playbackList else adapter.channels
         val alerts = { Reminder.pending(this).filter { it.id == c.id }.map { it.show.start }.toSet() }
-        val sheet = ProgrammeSheet(this,c,alerts,if (tab==2 && !screen.full) guideTime else 0L,
+        val sheet = ProgrammeSheet(this,c,alerts,if (tab==2 && !isPlayingFull) guideTime else 0L,
             { show -> openChannel(c,list,show) },
             { loadGuide(true,country=c.country) },
             { settings(3,c.country) }, { settings(1,c.country) },
@@ -1295,7 +1479,7 @@ class MainActivity : Activity() {
             window.setOnDismissListener {
                 if (programmeSheet === sheet) {
                     programmeSheet = null
-                    if (active && !screen.full && !isDestroyed) render(false)
+                    if (active && !isPlayingFull && !isDestroyed) render(false)
                 }
             }
         }
@@ -1447,8 +1631,8 @@ class MainActivity : Activity() {
         ordered = if (c.id in favorites) ordered + c.id else ordered - c.id
         prefs.edit().putStringSet("favorites", favorites).apply()
         library.store("order", ordered)
-        if (screen.visible && screen.player.channel?.id == c.id) screen.liked(c.id in favorites)
-        if (!screen.full) render(false)
+        if (playerVisible && screen.player.channel?.id == c.id) screen.liked(c.id in favorites)
+        if (!isPlayingFull) render(false)
     }
 
     private fun watch(c: Channel, list: List<Channel>) {
@@ -1459,14 +1643,14 @@ class MainActivity : Activity() {
         fun open() {
             if (!active || adultSection != c.restricted || byId[c.id]?.restricted != c.restricted) return
             playbackList = list.filter { it.restricted == adultSection }.takeIf { c in it } ?: listOf(c)
-            if (screen.mini) { screen.compact(false); reserveMini() }
+            if (miniVisible) { screen.compact(false); reserveMini() }
             home.appear(false)
             screen.play(c, c.id in favorites)
             main.removeCallbacks(watchGuide)
             if (!c.restricted) main.postDelayed(watchGuide,1800)
         }
         if (!c.restricted) open() else {
-            if (screen.visible) backToGrid()
+            if (playerVisible) backToGrid()
             val hash = prefs.getString("hash", null) ?: return
             enterPin(null, hash, tr("Открыть канал 18+", "Open 18+ channel")) { open() }
         }
@@ -1480,7 +1664,7 @@ class MainActivity : Activity() {
 
     private fun related(c: Channel) {
         if (tour != null) { backToGrid(); return }
-        if (screen.visible) backToGrid()
+        if (playerVisible) backToGrid()
         if (searching) hideSearch()
         filters = Filters(country = c.country, genres = c.genres.toSet(), onlineOnly = true)
         setTab(1)
@@ -1489,7 +1673,7 @@ class MainActivity : Activity() {
 
     private fun startTour() {
         if (adultSection || tab != 1 || channels.isEmpty()) return
-        if (screen.mini) backToGrid()
+        if (miniVisible) backToGrid()
         tourPosition = if (grid.selectedItemPosition >= 0) grid.selectedItemPosition else grid.firstVisiblePosition
         tourOffset = (grid.selectedView ?: grid.getChildAt(0))?.top ?: 0
         tourSkips = 0
@@ -1508,7 +1692,7 @@ class MainActivity : Activity() {
         val pick = tour?.draw(health::signal)
         if (pick == null) {
             message(tr("Пока нет доступных эфиров", "No streams available right now"))
-            if (screen.visible) backToGrid() else tour = null
+            if (playerVisible) backToGrid() else tour = null
             return
         }
         screen.touring = true
@@ -1520,7 +1704,7 @@ class MainActivity : Activity() {
         tourSkips++
         val current = screen.player.channel
         main.post {
-            if (tour != null && active && screen.full && current === screen.player.channel) nextCountry()
+            if (tour != null && active && isPlayingFull && current === screen.player.channel) nextCountry()
         }
         return true
     }
@@ -1541,7 +1725,7 @@ class MainActivity : Activity() {
 
     private fun backToGrid() {
         val id = screen.player.channel?.id
-        val mini = screen.mini
+        val mini = miniVisible
         cancelPreview(false)
         val wasTour = tour != null
         tour = null
@@ -1549,11 +1733,11 @@ class MainActivity : Activity() {
         screen.hide()
         home.appear(true)
         reserveMini()
-        pending?.let { channels = it; byId = it.associateBy { c -> c.id }; pending = null }
+        pending?.let { catalog = it; pending = null; readPersonalGuide(channels) }
         render(false)
         if (wasTour) {
             if (adapter.count > 0) grid.setSelectionFromTop(tourPosition.coerceIn(0,adapter.count - 1),tourOffset)
-            if (active && tv) options.findViewWithTag<View>("tour")?.requestFocus()
+            if (active && tv) channelPanel.focus(ChannelTool.TOUR)
             return
         }
         if (active && (!mini || tv) && channelView!=2) {
@@ -1563,13 +1747,13 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (screen.full) screen.touch(event)
+        if (isPlayingFull) screen.touch(event)
         return super.dispatchTouchEvent(event)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (!adultSection && !searching && event.keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 &&
-            (screen.full || tv) && currentFocus !is EditText) {
+            (isPlayingFull || tv) && currentFocus !is EditText) {
             if (event.action==KeyEvent.ACTION_DOWN && event.repeatCount==0) {
                 main.removeCallbacks(dial)
                 digits=(digits+(event.keyCode-KeyEvent.KEYCODE_0)).takeLast(3)
@@ -1578,20 +1762,33 @@ class MainActivity : Activity() {
             }
             return true
         }
-        if (screen.full && screen.key(event)) return true
-        if (tv && !screen.full && event.action == KeyEvent.ACTION_DOWN) {
-            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && screen.mini && grid.hasFocus()) {
+        if (isPlayingFull && screen.key(event)) return true
+        if (tv && !isPlayingFull && event.action == KeyEvent.ACTION_DOWN) {
+            if (channelPanel.isShown) {
+                if (event.keyCode == KeyEvent.KEYCODE_MENU) return channelPanel.openMenu()
+                // A bottom panel must be reachable without scrolling through the entire catalog.
+                if (channelPanel.layout.bottom && event.keyCode == KeyEvent.KEYCODE_DPAD_UP &&
+                    (empty.hasFocus() || grid.hasFocus() && grid.selectedItemPosition < grid.numColumns)) {
+                    channelPanel.focusFirst()
+                    return true
+                }
+                if (channelPanel.hasFocus() && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && channelPanel.layout.bottom) {
+                    focusContent()
+                    return true
+                }
+            }
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && miniVisible && grid.hasFocus()) {
                 return screen.focusMini()
             }
             if (navigation.visibility == View.VISIBLE && !navigation.hasFocus() &&
                 event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
                 val firstColumn = grid.hasFocus() && grid.selectedItemPosition % grid.numColumns.coerceAtLeast(1) == 0
                 val atEdge = currentFocus == homePage.first || currentFocus == location ||
-                    currentFocus == empty || currentFocus == options.getChildAt(0)
+                    currentFocus == empty || channelPanel.atStart(currentFocus) || currentFocus == options.getChildAt(0)
                 if (atEdge || firstColumn) return sections[tab].requestFocus()
             }
         }
-        if (!screen.full && !adultSection && event.keyCode == KeyEvent.KEYCODE_SEARCH) {
+        if (!isPlayingFull && !adultSection && event.keyCode == KeyEvent.KEYCODE_SEARCH) {
             if (event.action == KeyEvent.ACTION_DOWN && !searching) showSearch(true)
             return true
         }
@@ -1601,10 +1798,11 @@ class MainActivity : Activity() {
     @Deprecated("Legacy Android TV navigation")
     override fun onBackPressed() {
         when {
-            screen.full -> backToGrid()
+            isPlayingFull -> backToGrid()
             searching -> showSearch(false)
             adultSection -> relock()
-            screen.mini -> backToGrid()
+            tv && channelPanel.hasFocus() -> focusContent()
+            miniVisible -> backToGrid()
             subset != null -> setTab(1)
             tab != 0 -> setTab(0)
             else -> finish()
@@ -1749,7 +1947,7 @@ class MainActivity : Activity() {
         menu += translate + " · " + name(cc.target,off)
         val title = when {
             cc.speaking -> tr("Голосовые субтитры","Voice captions")
-            !screen.visible -> tr("Субтитры","Subtitles")
+            !playerVisible -> tr("Субтитры","Subtitles")
             tracks.isEmpty() -> tr("Субтитры · нет дорожек","Subtitles · no tracks")
             !cc.hasSignal -> tr("Дорожка есть · ждём текст","Track found · waiting for text")
             else -> tr("Субтитры · в эфире","Live subtitles")
@@ -1890,7 +2088,7 @@ class MainActivity : Activity() {
         }
         preferencesPanel?.dismiss()
         val sheet = SettingsPanel(this,tv,screen.player,translation,region,{ openSetting(it,region) },settingsState,::pickSpeechZip,{
-            if (active && !screen.full && !isDestroyed && programmeSheet == null && preferencesPanel?.isShowing != true) {
+            if (active && !isPlayingFull && !isDestroyed && programmeSheet == null && preferencesPanel?.isShowing != true) {
                 render(false)
                 queueChecks()
             }
@@ -1899,7 +2097,7 @@ class MainActivity : Activity() {
                 translation.target,Languages.shared.installed)
         }) {
             if (translation.target.isNotEmpty()) translateGuide()
-            if (screen.player.captions.target.isNotEmpty() && screen.visible) screen.player.captions.refreshTranslation()
+            if (screen.player.captions.target.isNotEmpty() && playerVisible) screen.player.captions.refreshTranslation()
         }
         preferencesPanel = sheet
         sheet.show()
@@ -1918,7 +2116,7 @@ class MainActivity : Activity() {
             Option.XML -> pickFile(true)
             Option.REMOVE_FILES -> importFile(null,false)
             Option.RESET_STATS -> {
-                screen.player.reception.reset()
+                reception.reset()
                 getSharedPreferences("successfulSources",0).edit().clear().apply()
                 message(tr("Статистика очищена","History cleared"))
             }
@@ -1927,8 +2125,8 @@ class MainActivity : Activity() {
                 logos.trim()
                 home.setBackgroundColor(ink)
                 homePage.invalidateStyle()
-                if (Performance.light && screen.player.previewing) backToGrid()
-                if (!screen.full) render(false)
+                if (Performance.light && playbackScreen?.player?.previewing == true) backToGrid()
+                if (!isPlayingFull) render(false)
             }
             Option.SIGNAL -> signalDialog()
             Option.GUIDE -> loadGuide(true,country=region)
@@ -1960,7 +2158,7 @@ class MainActivity : Activity() {
                     labels,codes.indexOf(current)) { i ->
                     prefs.edit().putString(key,codes[i]).apply()
                     translateGuide()
-                    if (!screen.full) render(false)
+                    if (!isPlayingFull) render(false)
                 }
             }
             Option.HELP -> dialog = AlertDialog.Builder(this).setTitle(tr("Эфирно  ·  ${BuildConfig.VERSION_NAME}", "Efirno  ·  ${BuildConfig.VERSION_NAME}"))
@@ -1983,30 +2181,21 @@ class MainActivity : Activity() {
 
     private fun chooseSource() {
         val c = screen.player.channel ?: return
-        val automatic = tr("Автоматически", "Automatic") + "  ·  " + (screen.player.index + 1)
-        val diagnose = tr("Диагностика эфира","Stream diagnostics")
+        val options = sourceOptions(c.sources,health::signal)
         val audio=screen.player.audioOptions()
-        val more=mutableListOf(diagnose)
+        val more=mutableListOf<Pair<String,() -> Unit>>()
+        more += tr("Диагностика эфира","Stream diagnostics") to { openSetting(Option.DIAGNOSE) }
         if (!c.restricted) {
-            more.add(tr("Буфер этого канала","Channel buffer"))
-            if (audio.isNotEmpty()) more.add(tr("Язык аудио","Audio language"))
-        }
-        choose(tr("Источник эфира", "Stream source"), listOf(automatic) + c.sources.map {
-            it.quality + "  ·  " + URI(it.url).host + (if (it.geo) tr("  ·  Гео", "  ·  Geo") else "") +
-                (if (it.intermittent) tr("  ·  По расписанию", "  ·  Scheduled") else "")
-        } + more, screen.player.manualIndex?.plus(1) ?: 0) { index ->
-            if (index > c.sources.size) {
-                when(index-c.sources.size) {
-                    1 -> openSetting(Option.DIAGNOSE)
-                    2 -> channelBuffer(c)
-                    3 -> choose(tr("Язык аудио","Audio language"),listOf(tr("Авто","Auto"))+audio.map { languageName(it) }) { j ->
-                        screen.player.audioPreference(audio.getOrNull(j-1).orEmpty())
-                    }
+            more += tr("Буфер этого канала","Channel buffer") to { channelBuffer(c) }
+            if (audio.isNotEmpty()) more += tr("Язык аудио","Audio language") to {
+                choose(tr("Язык аудио","Audio language"),listOf(tr("Авто","Auto"))+audio.map { languageName(it) }) { j ->
+                    screen.player.audioPreference(audio.getOrNull(j-1).orEmpty())
                 }
-                return@choose
             }
-            if (screen.visible && screen.player.channel == c && (!c.restricted || adultSection))
-                screen.play(c, c.id in favorites, (index - 1).takeIf { it >= 0 })
+        }
+        dialog = sourcePicker(options,screen.player.index,screen.player.manualIndex == null,more) { index ->
+            if (playerVisible && screen.player.channel == c && (!c.restricted || adultSection))
+                screen.play(c, c.id in favorites, index)
         }
     }
 
@@ -2031,7 +2220,7 @@ class MainActivity : Activity() {
                 }
             } else if (adultSection) relock() else {
                 window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                if (screen.visible) backToGrid()
+                if (playerVisible) backToGrid()
                 tab = 1
                 subset = null
                 adultSection = true
@@ -2108,7 +2297,7 @@ class MainActivity : Activity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         lock.visibility = View.GONE
         filters = savedFilters()
-        if (toolbar.visibility != View.VISIBLE) showSearch(false)
+        if (searching) showSearch(false)
         render()
     }
 
@@ -2117,9 +2306,9 @@ class MainActivity : Activity() {
         active = true
         Performance.configure(this)
         logos.trim()
-        screen.player.reception.updateNetwork()
+        reception.updateNetwork()
         translation.inBackground = false
-        checkVersion(false)
+        if (!BuildConfig.APPLICATION_ID.endsWith(".debug")) checkVersion(false)
         launchChannel()
         main.postDelayed(tick, 30000L)
         if (channels.isNotEmpty()) { render(false); queueChecks();if(repository.due() && !refreshing) refresh(false) }
@@ -2137,7 +2326,7 @@ class MainActivity : Activity() {
         preferencesPanel?.dismiss()
         dialog?.dismiss()
         activeTimeline?.dismiss()
-        if (screen.visible) backToGrid()
+        if (playerVisible) backToGrid()
         relock()
         super.onStop()
     }
@@ -2148,7 +2337,7 @@ class MainActivity : Activity() {
             Performance.pressure=true
             logos.trim()
             homePage.invalidateStyle()
-            if (::screen.isInitialized && screen.player.previewing) backToGrid()
+            if (playbackScreen?.player?.previewing == true) backToGrid()
         }
     }
 
@@ -2161,7 +2350,7 @@ class MainActivity : Activity() {
         health.close()
         Languages.shared.ready = null
         translation.close()
-        screen.player.close()
+        playbackScreen?.player?.close()
         super.onDestroy()
     }
 }

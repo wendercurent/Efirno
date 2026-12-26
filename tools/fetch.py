@@ -44,3 +44,23 @@ if __name__ == "__main__":
         if not playlist.startswith(b"#EXTM3U"):
             raise ValueError(f"Invalid {name} playlist")
         (DATA / f"{name}.m3u").write_bytes(playlist)
+
+    # These feeds supplement the primary directories. A failed optional request
+    # should neither prevent the snapshot nor leave a stale or partial playlist.
+    for name, url in {
+        "atlas.m3u": "https://broadcastatlas.com/data/playlists/world.m3u",
+        "doubo.m3u": "https://raw.githubusercontent.com/streamline-iptv/iptv-playlists/dist/index.m3u",
+        "nexus.m3u": "https://dearbulut.github.io/iptv/playlists/online.m3u",
+    }.items():
+        path = DATA / name
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                playlist = response.read(32 * 1024 * 1024 + 1)
+                if (not response.geturl().startswith("https://") or len(playlist) > 32 * 1024 * 1024
+                        or not playlist.startswith(b"#EXTM3U") or b"#EXTINF:" not in playlist):
+                    raise ValueError("Invalid M3U")
+        except (OSError, ValueError) as error:
+            path.unlink(missing_ok=True)
+            print("Skipped", name, type(error).__name__)
+            continue
+        path.write_bytes(playlist)

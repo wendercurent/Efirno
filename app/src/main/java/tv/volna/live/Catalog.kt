@@ -28,12 +28,18 @@ data class Channel(
     val sources: List<Source>,
     val logos: List<String> = emptyList()
 ) {
-    val searchKey = searchTerms(name + " " + aliases + " " + regions.joinToString(" ") + when (id) {
-        "AmediaPremium.ru" -> " Амедиа Премиум"
-        "AmediaHit.ru" -> " Амедиа Хит"
-        "scifi.ru" -> " scifi сай фай фантастика"
-        else -> ""
-    })
+    // Most channels are never searched. Avoid normalising the whole world at startup.
+    @Volatile private var indexedName: String? = null
+    val searchKey: String get() = indexedName ?: searchTerms(buildString {
+        append(name).append(' ').append(aliases)
+        for (region in regions) append(' ').append(region)
+        when (id) {
+            "AmediaPremium.ru" -> append(" Амедиа Премиум")
+            "AmediaHit.ru" -> append(" Амедиа Хит")
+            "scifi.ru" -> append(" scifi сай фай фантастика")
+            else -> Unit
+        }
+    }).also { indexedName = it }
     val bestHeight = sources.maxOf { it.height }
     val genres = when {
         restricted -> listOf("xxx")
@@ -82,7 +88,11 @@ object CatalogFile {
     }
 
     private fun DataInputStream.count(max: Int) = readInt().also { require(it in 0..max) }
-    private fun DataInputStream.strings() = List(count(2048)) { readUTF() }
+    private fun DataInputStream.strings() = when (val size = count(2048)) {
+        0 -> emptyList()
+        1 -> listOf(readUTF())
+        else -> List(size) { readUTF() }
+    }
 
     fun write(channels: List<Channel>, file: File) {
         file.parentFile?.mkdirs()
@@ -114,7 +124,7 @@ object CatalogFile {
     }
 
     fun read(input: InputStream): List<Channel> =
-        DataInputStream(GZIPInputStream(input.buffered()).buffered()).use { stream ->
+        DataInputStream(GZIPInputStream(input,32768).buffered(65536)).use { stream ->
             with(stream) {
                 require(readUTF() == VERSION)
                 val result = List(count(100000)) {

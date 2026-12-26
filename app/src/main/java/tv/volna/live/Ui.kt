@@ -1,9 +1,11 @@
 package tv.volna.live
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -38,6 +40,25 @@ internal fun Context.states(bg: Int = panel, radius: Int = 14, grid: Boolean = f
         if (grid) state(android.R.attr.state_selected)
         addState(intArrayOf(), shape(bg, radius))
     }
+// Keep the filled accent for the remote's current target. A section can stay
+// active while the user moves the focus to a different one.
+internal fun focusColors(normal: Int) = ColorStateList(
+    arrayOf(intArrayOf(android.R.attr.state_focused),intArrayOf(android.R.attr.state_pressed),intArrayOf()),
+    intArrayOf(ink,ink,normal)
+)
+internal fun Context.focusBackground(base: Int, radius: Int, activeSection: Boolean = false) =
+    StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused),shape(mint,radius))
+        addState(intArrayOf(android.R.attr.state_pressed),shape(bright,radius))
+        val normal = if (!activeSection) shape(base,radius) else
+            LayerDrawable(arrayOf(shape(base,radius),shape(mint,2))).apply {
+                setLayerSize(1,dp(3),dp(26))
+                setLayerGravity(1,Gravity.START or Gravity.CENTER_VERTICAL)
+                setLayerInsetLeft(1,dp(1))
+            }
+        addState(intArrayOf(),normal)
+    }
+
 internal fun Context.text(value: String, size: Int, color: Int = bright, bold: Boolean = false) =
     TextView(this).apply {
         text = value
@@ -104,6 +125,7 @@ private fun initials(name: String): String {
 }
 
 internal class ChannelBadge(context: Context, private val logos: Logos) : FrameLayout(context) {
+    private var boundChannel: Channel? = null
     private val fallback = context.text("", 18, Color.WHITE, true).apply {
         gravity = Gravity.CENTER
         typeface = Typeface.DEFAULT_BOLD
@@ -114,6 +136,8 @@ internal class ChannelBadge(context: Context, private val logos: Logos) : FrameL
         addView(image, MATCH, MATCH)
     }
     fun bind(c: Channel) {
+        if (boundChannel === c) return
+        boundChannel = c
         fallback.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
             swatches[(c.id.substringBefore('@').hashCode() and Int.MAX_VALUE) % swatches.size]).apply {
             cornerRadius = context.dp(12).toFloat()
@@ -123,32 +147,81 @@ internal class ChannelBadge(context: Context, private val logos: Logos) : FrameL
     }
 }
 
-class ChannelGrid(private val context: Context, private val logos: Logos, private val health: StreamHealth, private val favorite: (Channel) -> Unit, private val more: (Channel) -> Unit) : BaseAdapter() {
+// Keep times and source counts readable when the signal label appears or text is enlarged.
+private class ChannelDetail(context: Context) : TextView(context) {
+    private var full = ""
+    private var short = ""
+
+    init {
+        textSize = 12f
+        setTextColor(muted)
+        includeFontPadding = false
+        isSingleLine = true
+        ellipsize = TextUtils.TruncateAt.END
+    }
+
+    fun bind(label: String, compact: String = label) {
+        if (full == label && short == compact) return
+        full = label
+        short = compact
+        contentDescription = full
+        requestLayout()
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val fits = MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED ||
+            paint.measureText(full) <= MeasureSpec.getSize(widthMeasureSpec)
+        val value = if (fits) full else short
+        if (text != value) text = value
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
+
+class ChannelGrid(private val context: Context, private val logos: Logos, private val health: StreamHealth,
+                  private val favorite: (Channel) -> Unit, private val more: (Channel) -> Unit,
+                  private val tv: Boolean = false) : BaseAdapter() {
     var channels = emptyList<Channel>()
     internal var reception: Reception? = null
     var guideMode=false
+    var cards = false
     var shows = emptyMap<String, Show>()
     var favorites = emptySet<String>()
     override fun getCount() = channels.size
     override fun getItem(position: Int) = channels[position]
     override fun getItemId(position: Int) = position.toLong()
+    override fun getViewTypeCount() = 2
+    override fun getItemViewType(position: Int) = if (cards) 1 else 0
 
-    private inner class Tile : LinearLayout(context) {
-        val badge = ChannelBadge(context, logos)
-        val name = context.text("", 16, bright, true)
-        val programme = context.text("", 14).apply {
+    private inner class Tile(val card: Boolean) : LinearLayout(context) {
+        val badge = ChannelBadge(context, logos).apply {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
+        val name = context.text("", if (card) 17 else 16, bright, true).apply {
+            if (card || resources.configuration.fontScale >= 1.15f) {
+                isSingleLine = false
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+        }
+        val programme = context.text("", if (card) 15 else 14).apply {
             isSingleLine=false;maxLines=2;ellipsize=TextUtils.TruncateAt.END
         }
-        val signal = context.text("", 12, mint, true).apply { visibility = GONE }
+        val signal = context.text("", 12, mint, true).apply {
+            visibility = GONE
+            padding(5,1)
+        }
         val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = android.content.res.ColorStateList.valueOf(mint)
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xff3d5064.toInt())
         }
-        val info = context.text("", 12, muted)
+        val info = ChannelDetail(context)
+        val sources = if (card) ChannelDetail(context) else null
+        val remaining = if (card) context.text("", 12, muted) else null
         val quality = context.text("", 11, mint, true).apply {
-            padding(6, 3)
-            background = context.shape(deep, 6)
+            padding(6, if (card) 2 else 3)
+            background = context.shape(if (card) 0x18ffffff else deep, 6)
+            if (card) setTextColor(bright)
         }
         lateinit var channel: Channel
         val heart = context.icon(R.drawable.ic_heart, tr("В избранное", "Add to favourites"), 0) { favorite(channel) }.apply {
@@ -162,7 +235,49 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             gravity = Gravity.CENTER_VERTICAL
             descendantFocusability = FOCUS_BLOCK_DESCENDANTS
             background = context.states(panel, 16, true)
-            layoutParams = AbsListView.LayoutParams(MATCH, context.dp(108))
+            if (card) buildCard() else buildListRow()
+        }
+
+        private fun buildCard() {
+            // GridView positions a row by its last child. Reserve the same two lines
+            // for every title, even while guide data and translations are arriving.
+            val inset = if (tv) 4 else 8
+            val gap = if (tv) 1 else 4
+            val headerHeight = maxOf(context.dp(54), name.lineHeight * 2 +
+                maxOf(quality.lineHeight + context.dp(4),signal.lineHeight + context.dp(2)) + context.dp(2))
+            val bodyHeight = programme.lineHeight * 2 + context.dp(gap) + info.lineHeight
+            layoutParams = AbsListView.LayoutParams(MATCH, headerHeight + bodyHeight + context.dp(gap + 2 * inset))
+            orientation = VERTICAL
+            setPadding(context.dp(14), context.dp(inset), context.dp(4), context.dp(inset))
+            place(context.line().apply {
+                place(badge, context.dp(62), context.dp(48))
+                place(context.line(true).apply {
+                    place(name, MATCH)
+                    place(context.line().apply {
+                        place(quality, right = 7)
+                        place(requireNotNull(sources), 0, WRAP, 1f)
+                        place(signal, left = 5)
+                    }, MATCH, top = 2)
+                }, 0, WRAP, 1f, left = 12)
+                place(heart, context.dp(48), context.dp(48))
+            }, MATCH, headerHeight)
+            place(context.line().apply {
+                place(context.line(true).apply {
+                    place(programme, MATCH, 0, 1f)
+                    place(context.line().apply {
+                        place(info)
+                        place(progress, 0, context.dp(4), 1f, left = 10, right = 10)
+                        place(requireNotNull(remaining))
+                    }, MATCH, top = gap)
+                }, 0, MATCH, 1f)
+                place(menu, context.dp(48), context.dp(48))
+            }, MATCH, bodyHeight, top = gap)
+        }
+
+        private fun buildListRow() {
+            val textHeight = name.lineHeight * name.maxLines + programme.lineHeight * 2 +
+                info.lineHeight + context.dp(36)
+            layoutParams = AbsListView.LayoutParams(MATCH, maxOf(context.dp(104), textHeight))
             setPadding(context.dp(12), 0, context.dp(3), 0)
             place(badge, context.dp(60), context.dp(48))
             val center = context.line(true).apply {
@@ -179,8 +294,8 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             }
             place(center, 0, WRAP, 1f, 12, right = 6)
             place(context.line(true).apply {
-                place(heart,context.dp(44),context.dp(44))
-                place(menu,context.dp(44),context.dp(44))
+                place(heart,context.dp(48),context.dp(48))
+                place(menu,context.dp(48),context.dp(48))
             })
         }
         fun updateSignal() {
@@ -189,31 +304,28 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             val r=reception
             val record=r?.record(c)
             val now=System.currentTimeMillis()
-            val label = when {
-                state==Signal.FAILED -> tr("Нет ответа","No signal")
-                record?.reliable(now)==true -> tr("Надёжный","Reliable")
-                record?.confirmed(now)==true -> tr("Стабильно","Stable")
-                state==Signal.UNKNOWN && r?.frame(c)?.confirmed(now)==true -> tr("Есть видео","Video found")
-                record!=null && record.failures>1 && record.lastFailure>record.time && now-record.lastFailure in 0..900000 ->
-                    tr("Нестабильно","Unstable")
-                else -> when (state) {
-                Signal.VIDEO -> if (c.sources.any { reception?.priority(it) in listOf(0,1) }) tr("Стабильно","Stable")
-                    else tr("Есть видео","Video found")
-                Signal.RESPONDS -> tr("Есть сигнал", "Signal found")
-                Signal.CHECKING -> tr("Проверка…", "Checking…")
-                Signal.FAILED -> tr("Нет ответа", "No signal")
-                Signal.UNKNOWN -> ""
-                }
-            }
-            val text = if (reception?.captions(c) == true) "CC  $label" else label
+            val status = signalBadge(state,record,now,
+                state == Signal.UNKNOWN && r?.frame(c)?.confirmed(now) == true,
+                state == Signal.VIDEO && c.sources.any { (r?.priority(it) ?: 2) in 0..1 })
+            val text = if (r?.captions(c) == true) "CC  " + status.label else status.label
             if (signal.text == text) return
             signal.text = text
-            signal.visibility = if (signal.text.isEmpty()) GONE else VISIBLE
-            signal.setTextColor(when (state) {
-                Signal.FAILED -> 0xffffb578.toInt()
-                Signal.CHECKING -> muted
+            signal.visibility = if (text.isEmpty()) GONE else VISIBLE
+            if (text.isEmpty()) return
+            val color = when (status) {
+                SignalBadge.FAILED, SignalBadge.UNSTABLE -> 0xffffb578.toInt()
+                SignalBadge.CHECKING, SignalBadge.NONE -> muted
                 else -> mint
-            })
+            }
+            signal.setTextColor(color)
+            signal.background = context.shape((color and 0xffffff) or 0x1a000000,6)
+            when (status) {
+                SignalBadge.RESPONDS -> signal.symbol(R.drawable.ic_signal,color,13)
+                SignalBadge.VIDEO -> signal.symbol(R.drawable.ic_play,color,12)
+                SignalBadge.STABLE, SignalBadge.RELIABLE -> signal.symbol(R.drawable.ic_check,color,13)
+                else -> signal.setCompoundDrawables(null,null,null,null)
+            }
+            signal.compoundDrawablePadding = context.dp(3)
         }
 
         fun updateTitle() {
@@ -230,23 +342,33 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             val show = shows[c.id]
             val now = System.currentTimeMillis()
             val live = show?.onAir(now) == true
-            val title = show?.displayTitle ?: run {
-                val location = c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country)
-                listOfNotNull(Labels.category(c.genres.first()), location,
-                    c.zones.firstOrNull()?.let { Labels.zone(it, c.country) }).joinToString("  ·  ")
-            }
+            val location = if (show == null) listOfNotNull(
+                c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country),
+                c.zones.firstOrNull()?.let { Labels.zone(it, c.country) }
+            ).filter { it.isNotBlank() }.joinToString("  ·  ") else ""
+            val title = show?.displayTitle ?: if (card) Labels.category(c.genres.first())
+                else listOf(Labels.category(c.genres.first()), location).filter { it.isNotBlank() }.joinToString("  ·  ")
             if (programme.text != title) programme.text = title
-            programme.setTextColor(if (show != null) bright else muted)
-            programme.textSize = if (show == null) 13f else 14f
+            programme.setTextColor(if (show != null || card) bright else muted)
+            if (!card) programme.textSize = if (show == null) 13f else 14f
             progress.visibility = if (live) VISIBLE else GONE
             if (live) progress.progress = ((now - show.start) * 100 / (show.end - show.start)).toInt()
             updateSignal()
-            info.text = when {
-                live -> show.hours() + "  ·  " + ((show.end-now+59999)/60000) + tr(" мин"," min")
-                show != null -> tr("Позже · ", "Later · ") + show.hours()
-                c.restricted -> tr("Требуется PIN", "PIN required")
-                c.sources.size == 1 -> tr("1 источник", "1 source")
-                else -> tr("Источников · ", "Sources · ") + c.sources.size
+            val size = c.sources.size
+            sources?.bind(Labels.sourceCount(size), tr("$size ист.", "×$size"))
+            if (live) {
+                val minutes = (show.end - now + 59999) / 60000
+                val hours = show.hours()
+                remaining?.text = tr("ещё $minutes мин", "$minutes min left")
+                info.bind(if (card) hours else hours + "  ·  " + minutes + tr(" мин", " min"), hours)
+            } else {
+                remaining?.text = ""
+                when {
+                    show != null -> info.bind(tr("Позже · ", "Later · ") + show.hours(), show.hours())
+                    c.restricted -> info.bind(tr("Требуется PIN", "PIN required"))
+                    card -> info.bind(location)
+                    else -> info.bind(Labels.sourceCount(size), tr("$size ист.", "×$size"))
+                }
             }
             quality.visibility = if (guideMode || c.bestHeight > 0) VISIBLE else GONE
             quality.text = when {
@@ -260,7 +382,9 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             val liked = c.id in favorites
             heart.setImageResource(if (liked) R.drawable.ic_liked else R.drawable.ic_heart)
             heart.setColorFilter(if (liked) mint else muted)
-            heart.contentDescription = if (liked) tr("Из избранного", "Remove from favourites") else tr("В избранное", "Add to favourites")
+            heart.contentDescription = (if (liked) tr("Из избранного", "Remove from favourites")
+                else tr("В избранное", "Add to favourites")) + " · " + c.name
+            menu.contentDescription = tr("Опции канала", "Channel options") + " · " + c.name
         }
     }
 
@@ -274,5 +398,5 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
     }
 
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-        ((convertView as? Tile) ?: Tile()).apply { bind(getItem(position)) }
+        ((convertView as? Tile)?.takeIf { it.card == cards } ?: Tile(cards)).apply { bind(getItem(position)) }
 }

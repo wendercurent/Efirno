@@ -16,7 +16,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 
 @UnstableApi
-class WatchScreen(
+internal class WatchScreen(
     private val a: Activity,
     root: FrameLayout,
     logos: Logos,
@@ -31,11 +31,23 @@ class WatchScreen(
     private val viewed: (Channel) -> Unit,
     private val guide: (Channel) -> Unit,
     captions: () -> Unit,
-    private val skipFailedTour: () -> Boolean
+    private val skipFailedTour: () -> Boolean,
+    reception: Reception,
+    private val tv: Boolean
 ) {
     private val frame = FrameLayout(a)
     private val video = PlayerView(a).apply { useController = false; isFocusable = false }
     private val overlay = FrameLayout(a)
+    private val controlHint = a.text("",14,bright,true).apply {
+        background = a.shape(0xf2101b28.toInt(),10)
+        padding(12,6)
+        visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val transportHint = a.text("",13,bright,true).apply {
+        visibility = View.GONE
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val channelHint = a.text("",16,bright,true).apply {
         background = a.shape(0xe5101b28.toInt(),14)
         padding(15,10)
@@ -85,8 +97,14 @@ class WatchScreen(
         player.channel?.let(guide)
     }
     var miniGuide: () -> Unit = {}
-    private val browseGuide = a.icon(R.drawable.ic_channels,tr("Эфир других каналов","Browse live TV"),0x990f1927.toInt()) { miniGuide() }
+    private val browseGuide = a.icon(R.drawable.ic_channels,tr("Программа всех каналов","All channel listings"),0x990f1927.toInt()) { miniGuide() }
     private val miniControls = a.line()
+    private val miniPause = a.icon(R.drawable.ic_pause,tr("Пауза","Pause"),0xcc0f1822.toInt()) { pause() }
+    private val miniPaused = a.text(tr("Пауза","Paused"),13,bright,true).apply {
+        padding(10,5)
+        background=a.shape(0xe50f1822.toInt(),10)
+        visibility=View.GONE
+    }
     private val miniLabel = a.text("",16,bright,true)
     private val miniInfo = a.text("",13,muted)
     private val miniDescription = a.line(true).apply {
@@ -108,16 +126,17 @@ class WatchScreen(
             addState(intArrayOf(), a.shape(mint, 34))
         }
     }
-    private val source = a.action(tr("Поток", "Source"), sources)
+    private val source = a.action(tr("Источник", "Source"), sources)
     private val qualityButton = a.action(tr("Авто", "Auto"), quality)
     private val transport = a.line()
     private val bottom = a.line(true)
     private val actions = a.line()
     private var isLiked = false
     private var paused = false
+    private var actionWidth = 0
     private val hideControls = Runnable { hidePanel() }
     val visible get() = frame.visibility == View.VISIBLE
-    val player: Playback = Playback(a, video, health, ::status, ::playing)
+    val player: Playback = Playback(a, video, health, ::status, ::playing, reception)
     var schedule = Schedule()
         set(value) {
             field = value
@@ -130,9 +149,40 @@ class WatchScreen(
             (if (programmes.isShown) programmes else heart).requestFocus()
         }
         cc.appear(state.hasSignal || state.log.available)
-        cc.setColorFilter(if (state.isEnabled) mint else bright)
+        cc.controlColor(if (state.isEnabled) mint else bright)
         cc.contentDescription = if (state.speaking) tr("Автосубтитры · выключить","Auto captions · turn off") else if (state.isEnabled) tr("Выключить субтитры","Turn off subtitles")
             else tr("Включить субтитры","Turn on subtitles")
+        if (cc.hasFocus()) controlHint.text = cc.contentDescription
+    }
+
+    private fun ImageView.controlColor(normal: Int) {
+        if (!tv) setColorFilter(normal) else {
+            clearColorFilter()
+            imageTintList = focusColors(normal)
+        }
+    }
+
+    private fun remoteControls(row: LinearLayout, base: Int) {
+        for (i in 0 until row.childCount) {
+            val button = row.getChildAt(i) as? ImageView ?: continue
+            if (!button.isFocusable) continue
+            button.background = a.focusBackground(base,32)
+            button.controlColor(bright)
+            button.setOnFocusChangeListener { v, focused ->
+                if (row == miniControls) return@setOnFocusChangeListener
+                val hint = if (row == topRow) controlHint else transportHint
+                if (focused) {
+                    hint.text = v.contentDescription
+                    if (row == topRow) {
+                        val align = if (i == 0) Gravity.START else Gravity.END
+                        val params = hint.layoutParams as FrameLayout.LayoutParams
+                        params.gravity = Gravity.TOP or align
+                        hint.layoutParams = params
+                    }
+                }
+                hint.appear(focused)
+            }
+        }
     }
 
     private fun toggleCaptions() {
@@ -191,18 +241,24 @@ class WatchScreen(
             ?: Labels.category(c.genres.first())
         timeline.visibility = if (show == null) View.INVISIBLE else View.VISIBLE
         timeline.progress = if (show == null) 0 else ((now - show.start) * 100 / (show.end - show.start)).toInt()
-        info.isSingleLine = false
-        info.maxLines = if (a.resources.configuration.screenWidthDp < 600) 2 else 1
-        info.ellipsize = android.text.TextUtils.TruncateAt.END
         val compact = a.resources.configuration.screenWidthDp < 600
+        info.isSingleLine = false
+        info.maxLines = if (compact) 2 else 1
+        info.ellipsize = android.text.TextUtils.TruncateAt.END
         val left = if (show == null) 0 else (show.end - now + 59999)/60000
         info.setTextColor(if (show == null) muted else bright)
         info.text = if (show == null) Labels.category(c.genres.first()) + "  ·  " +
             (c.regions.firstOrNull()?.let(Labels::area) ?: Labels.country(c.country))
         else show.hours() + "   " + show.displayTitle
         upcoming.appear(show != null && (!compact || a.resources.configuration.screenHeightDp > 440))
-        upcoming.text = tr("Осталось $left мин","$left min left") +
-            if (next == null || next.title == show?.title) "" else tr("    ·    Далее   ","    ·    Next   ") + next.displayTitle
+        upcoming.isSingleLine = false
+        upcoming.maxLines = if (compact) 3 else 1
+        upcoming.ellipsize = android.text.TextUtils.TruncateAt.END
+        val remaining = tr("Осталось $left мин","$left min left")
+        upcoming.text = if (next == null || next.title == show?.title) remaining else {
+            val separator = if (compact) "\n" else "   ·   "
+            remaining + separator + tr("Далее  ","Next  ") + next.displayTitle
+        }
     }
 
     init {
@@ -211,6 +267,11 @@ class WatchScreen(
         val reposition = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> positionCaptions() }
         player.captions.overlay.addOnLayoutChangeListener(reposition)
         bottom.addOnLayoutChangeListener(reposition)
+        // Don't spend the controls timeout while the user is choosing a source or a quality limit.
+        root.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
+            if (!focused) overlay.removeCallbacks(hideControls)
+            else if (full && overlay.isShown) delayHide()
+        }
         with(a) {
             frame.visibility = View.GONE
             frame.setBackgroundColor(Color.BLACK)
@@ -272,7 +333,11 @@ class WatchScreen(
                     icon.setBounds(0, 0, dp(20), dp(20))
                     v.setCompoundDrawables(icon, null, null, null)
                     v.compoundDrawablePadding = dp(8)
-                    v.background = states(0x25ffffff, 22)
+                    if (tv) {
+                        v.background = focusBackground(0xc41a2330.toInt(),22)
+                        v.setTextColor(focusColors(bright))
+                        v.compoundDrawableTintList = focusColors(mint)
+                    } else v.background = states(0x25ffffff, 22)
                     v.padding(12, 9)
                     v.textSize = 14f
                 }
@@ -293,9 +358,25 @@ class WatchScreen(
             miniControls.apply {
                 appear(false)
                 place(icon(R.drawable.ic_fullscreen, tr("На весь экран", "Full screen"), 0xbb0f1822.toInt(), bright, minimize), dp(44), dp(44))
+                place(miniPause,dp(44),dp(44),left=5)
                 place(icon(R.drawable.ic_close, tr("Закрыть эфир", "Close stream"), 0xbb0f1822.toInt(), bright, back), dp(44), dp(44), left = 5)
             }
             frame.addView(miniControls, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
+            frame.addView(miniPaused,FrameLayout.LayoutParams(WRAP,WRAP,Gravity.BOTTOM or Gravity.START).apply {
+                leftMargin=dp(8)
+                bottomMargin=dp(8)
+            })
+            if (tv) {
+                overlay.addView(controlHint,FrameLayout.LayoutParams(WRAP,WRAP,Gravity.TOP or Gravity.END).apply {
+                    setMargins(dp(18),dp(66),dp(18),0)
+                })
+                overlay.addView(transportHint,FrameLayout.LayoutParams(WRAP,WRAP,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    bottomMargin=dp(4)
+                })
+                remoteControls(top,0xbb0f1927.toInt())
+                remoteControls(transport,0xcc263345.toInt())
+                remoteControls(miniControls,0xcc0f1822.toInt())
+            }
             frame.isFocusable = true
             val toggle = View.OnClickListener {
                 if (mini) minimize()
@@ -313,25 +394,30 @@ class WatchScreen(
         clock.appear(width >= 460)
         name.textSize = if (compact) 18f else 23f
         name.typeface = android.graphics.Typeface.DEFAULT_BOLD
-        info.textSize = if (compact) 12f else 14f
+        info.textSize = if (compact) 12f else if (tv) 17f else 14f
+        upcoming.textSize = if (tv) 15f else 13f
+        if (tv) upcoming.setTextColor(0xffc4d2e2.toInt())
         notice.maxWidth = a.dp(if (compact) 300 else 440)
         val side = a.dp(if (compact) 16 else 32)
-        bottom.setPadding(side, a.dp(if (compact) 32 else 65), side, a.dp(if (compact) 26 else 18))
+        bottom.setPadding(side, a.dp(if (compact) 32 else 65), side, a.dp(if (compact || tv) 26 else 18))
         actions.removeAllViews()
         if (transport.parent == bottom) bottom.removeView(transport)
         if (compact) {
+            actionWidth = (a.dp(width-42))/2
             bottom.addView(transport, bottom.indexOfChild(actions),
                 LinearLayout.LayoutParams(WRAP, WRAP).apply { bottomMargin = a.dp(14) })
             actions.place(source, 0, WRAP, 1f, right = 5)
             actions.place(qualityButton, 0, WRAP, 1f, left = 5)
         } else {
-            actions.place(source, a.dp(146))
+            actionWidth = a.dp(((width-64-184-24)/2).coerceAtMost(204))
+            actions.place(source, actionWidth)
             actions.place(View(a), 0, 0, 1f)
             actions.place(transport)
             actions.place(View(a), 0, 0, 1f)
-            actions.place(qualityButton, a.dp(146))
+            actions.place(qualityButton, actionWidth)
         }
         if (full) {
+            updateButtons()
             refreshInfo()
             if (retry.visibility == View.VISIBLE) retry.requestFocus() else restoreControl()
         }
@@ -347,6 +433,7 @@ class WatchScreen(
         paused=false
         player.touring=false
         compact(true)
+        miniPause.appear(false)
         retry.appear(false)
         alternatives.appear(false)
         notice.appear(false)
@@ -371,8 +458,7 @@ class WatchScreen(
         resolution.text = ""
         liked(liked)
         paused = false
-        pause.setImageResource(R.drawable.ic_pause)
-        pause.contentDescription = tr("Пауза", "Pause")
+        updatePause()
         player.touring = touring
         if (start!=null || player.channel?.id!=c.id || !player.promote()) player.play(c,start)
         else { status("",false); if (player.receivedFrame) player.channel?.let { if (!recorded) viewed(it) } }
@@ -384,25 +470,51 @@ class WatchScreen(
     fun liked(value: Boolean) {
         isLiked = value
         heart.setImageResource(if (value) R.drawable.ic_liked else R.drawable.ic_heart)
-        heart.setColorFilter(if (value) mint else bright)
+        heart.controlColor(if (value) mint else bright)
         heart.contentDescription = if (value) tr("Из избранного", "Remove from favourites") else tr("В избранное", "Add to favourites")
+        if (heart.hasFocus()) controlHint.text = heart.contentDescription
         delayHide()
     }
 
     fun updateButtons() {
         val total = player.channel?.sources?.size ?: 0
-        source.text = tr("Поток ", "Source ") + (player.index + 1) + "/" + total
-        qualityButton.text = if (player.limit == 0) tr("Авто", "Auto") else tr("До ", "Up to ") + player.limit + "p"
+        val index = player.index + 1
+        val label = tr("Источник","Source")
+        val numbered = if (total > 1) "$label $index/$total" else label
+        val limit = if (player.limit == 0) tr("Авто", "Auto") else tr("до ", "up to ") + player.limit + "p"
+        source.buttonLabel(numbered,label)
+        qualityButton.buttonLabel(tr("Качество · ","Quality · ") + limit,limit)
         delayHide()
+    }
+
+    private fun TextView.buttonLabel(long: String, short: String) {
+        val available = actionWidth - compoundPaddingLeft - compoundPaddingRight
+        val value = if (paint.measureText(long) <= available) long else short
+        if (text != value) text = value
+        contentDescription = long
+    }
+
+    private fun updatePause() {
+        val label = when {
+            !paused -> tr("Пауза","Pause")
+            player.resumesLive -> tr("Вернуться в прямой эфир","Return to live")
+            else -> tr("Продолжить","Resume")
+        }
+        val icon = if (paused) R.drawable.ic_play else R.drawable.ic_pause
+        pause.setImageResource(icon)
+        miniPause.setImageResource(icon)
+        pause.contentDescription = label
+        miniPause.contentDescription = label
+        if (pause.hasFocus()) transportHint.text=label
+        miniPaused.appear(mini && paused)
     }
 
     private fun pause() {
         if (retry.visibility == View.VISIBLE) return
         paused = !player.pauseOrPlay()
-        pause.setImageResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause)
+        updatePause()
         live.text = if (paused) tr("ПАУЗА", "PAUSED") else tr("В ЭФИРЕ", "LIVE")
         live.background = a.shape(if (paused) panel else 0xffda3552.toInt(), 7)
-        pause.contentDescription = if (paused) tr("Продолжить", "Resume") else tr("Пауза", "Pause")
         delayHide()
     }
 
@@ -441,7 +553,8 @@ class WatchScreen(
 
     private fun delayHide() {
         overlay.removeCallbacks(hideControls)
-        if (!paused && retry.visibility != View.VISIBLE) overlay.postDelayed(hideControls, 4500)
+        if (full && overlay.isShown && overlay.hasWindowFocus() && !paused && retry.visibility != View.VISIBLE)
+            overlay.postDelayed(hideControls, 4500)
     }
 
     private fun hidePanel() {
@@ -463,9 +576,9 @@ class WatchScreen(
         channelHint.appear(false)
         refreshInfo()
         if (overlay.visibility != View.VISIBLE) {
-            overlay.alpha = 0f
+            overlay.alpha = if (tv) 1f else 0f
             overlay.visibility = View.VISIBLE
-            overlay.animate().alpha(1f).setDuration(150).start()
+            if (!tv) overlay.animate().alpha(1f).setDuration(150).start()
         }
         restoreControl()
         overlay.post { positionCaptions() }
@@ -547,11 +660,16 @@ class WatchScreen(
         if (!value) miniDescription.appear(false)
         overlay.removeCallbacks(hideControls)
         miniControls.appear(value)
+        miniPause.appear(value && !player.previewing)
+        miniPaused.appear(value && paused)
         immersive(!value)
         if (value) { consumed.clear(); overlay.appear(false); channelHint.appear(false); positionCaptions() }
         else {
             frame.layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
+            // Leave the previous toolbar action behind when expanding the mini player.
+            lastControl = null
             show()
+            if (tv && paused && retry.visibility != View.VISIBLE) pause.requestFocus()
         }
     }
 
@@ -581,6 +699,7 @@ class WatchScreen(
         frame.isFocusable = true
         miniDescription.appear(false)
         miniControls.appear(false)
+        miniPaused.appear(false)
         frame.layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
         overlay.removeCallbacks(hideControls)
         player.close()

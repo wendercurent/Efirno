@@ -111,7 +111,7 @@ class Repository(private val context: Context) {
                 "nexonic.m3u" to "https://nexonic-technologies.github.io/nexonic-iptv/playlists/all.m3u",
                 "index.m3u" to "https://iptv-org.github.io/iptv/index.m3u",
                 "public.m3u" to "https://raw.githubusercontent.com/freecasthub/public-iptv/main/playlist.m3u"
-            )) {
+            ) + Importer.international.toList()) {
                 val dest = File(tmp,file)
                 try { download(url,dest) } catch (_: Exception) { dest.delete() }
             }
@@ -124,7 +124,8 @@ class Repository(private val context: Context) {
                     map[code] = it.substringAfter('\t')
                 }
             }
-            var channels = Importer.compile(tmp, subdivisions, cities)
+            var channels = Importer.compile(tmp, subdivisions, cities,
+                context.assets.open("editions.tsv").bufferedReader().use { it.readLines() })
             if (!logos.isFile) {
                 val old = load().associate { it.id to it.logos }
                 channels = channels.map {

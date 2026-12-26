@@ -116,9 +116,71 @@ object Importer {
         else -> id
     }
 
+    internal val international = linkedMapOf(
+        "atlas.m3u" to "https://broadcastatlas.com/data/playlists/world.m3u",
+        "doubo.m3u" to "https://raw.githubusercontent.com/streamline-iptv/iptv-playlists/dist/index.m3u",
+        "nexus.m3u" to "https://dearbulut.github.io/iptv/playlists/online.m3u"
+    )
+    private val additionalGenres = mapOf(
+        "Arkhyz24.ru" to listOf("news"),
+        "Bober.ru" to listOf("lifestyle"),
+        "BigAsia.ru" to listOf("culture", "documentary"),
+        "VmesteRF.ru" to listOf("legislative"),
+        "ZhivayaPlaneta.ru" to listOf("documentary"),
+        "ZagorodnayaZhizn.ru" to listOf("lifestyle"),
+        "ZooTV.ru" to listOf("documentary"),
+        "Pobeda.ru" to listOf("movies", "documentary"),
+        "ProLyubov.ru" to listOf("movies", "series"),
+        "Prodvizhenie.ru" to listOf("entertainment"),
+        "Prosveshchenie.ru" to listOf("education"),
+        "Sarafan.ru" to listOf("comedy"),
+        "T24.ru" to listOf("science"),
+        "TBN.ru" to listOf("religious"),
+        "Tonus.ru" to listOf("lifestyle"),
+        "ShayanTV.ru" to listOf("kids"),
+        "Smotrim100Serial.ru" to listOf("series")
+    )
+    // Exact feed IDs only. Do not pass national IDs to regional or timeshifted feeds.
+    private val additionalGuideIds = mapOf(
+        "Channel10.ru" to " [xmltv=10KanalNovokuzneck.ru] [xmltv=10kanal-novokuzneck]",
+        "Channel12.ru" to " [xmltv=12KanalOmsk.ru] [xmltv=12-omsk]",
+        "Channel4.ru" to " [xmltv=4KanalEkaterinburg.ru] [xmltv=4kanal-piatnica]",
+        "AISTTV.ru" to " [xmltv=AistTVIrkutsk.ru] [xmltv=aist]",
+        "Domashniy.ru" to " [xmltv=Domashnij.ru] [xmltv=domashny]",
+        "Enisey.ru" to " [xmltv=Enisej.ru] [xmltv=enisey-region]",
+        "Gorodskoytelekanal.ru" to " [xmltv=GorodskojTelekanalJaroslavl.ru] [xmltv=gorodskoy-yaroslavl]",
+        "Channel16.ru" to " [xmltv=Kanal16.ru] [xmltv=k16-sarov]",
+        "OTVPrim.ru" to " [xmltv=OTVVladivostok.ru] [xmltv=otv-primorie]",
+        "S1.ru" to " [xmltv=S1Surgut.ru] [xmltv=s1-surgut]",
+        "SvoyoTV.ru" to " [xmltv=SvoeTVStavropol.ru] [xmltv=svoyo-tv-stavropol]",
+        "Dagestan.ru" to " [xmltv=RGVKDagestan.ru] [xmltv=rgvk-dagestan]",
+        "SmileTV.ru" to " [xmltv=SmailikTV.ru] [xmltv=smaylik-tv]",
+        "Smotrim100k1.ru" to " [xmltv=Smotrim100Kodnomu.ru] [xmltv=smotrim-100-k-odnomu]",
+        "TVK.ru" to " [xmltv=TVKKrasnoyarsk.ru] [xmltv=tvk-krasnoyarsk]",
+        "TKR.ru" to " [xmltv=TKRRyazan.ru] [xmltv=trk-ryazan]",
+        "TelekanalKrasnodar.ru" to " [xmltv=Krasnodar.ru] [xmltv=krasnodar]",
+        "KurajTV.ru" to " [xmltv=Kuraj.ru] [xmltv=kuraj]",
+        "RTDocumentary.ru@Russian" to " [xmltv=rtd-ru]",
+        "TVBRICSRussian.ru" to " [xmltv=TVBRICS.ru] [xmltv=tv-brics]",
+        "UgraTV.ru" to " [xmltv=yugra]",
+        "ExtremeSportsChannel.ru" to " [xmltv=extreme-sports-ru]",
+        "OkkoFutbol.ru" to " [xmltv=OkkoFootball.ru] [xmltv=okko-football]"
+    )
+    private val countryTag = Regex("tvg-country=\"([A-Za-z]{2})\"")
+    private val transient = Regex(
+        """(?i)eyJ[\w-]+\.|[?&/;](?:[\w.-]*token|[\w.-]*auth[\w.-]*|hdnt[ls]|(?:api[_-]?)?key|""" +
+            """pass(?:word)?|secret|signature|sign|ticket|session(?:id)?|admin|account|user(?:name)?|""" +
+            """[\w.-]*uuid|(?:ads\.)?device_?id|advertisingid|rdid)="""
+    )
+
     private fun parseExtra(file: File, logos: MutableMap<String, String>, add: (String, Source) -> Unit) {
         if (!file.isFile) return
+        val world = file.name in international
+        if (world && file.bufferedReader().use { it.readLine()?.startsWith("#EXTM3U") } != true) return
         var id = ""
+        var geo = false
+        var intermittent = false
+        var image = ""
         file.forEachLine { row ->
             val line = row.trim()
             if (line.startsWith("#EXTINF:")) {
@@ -130,12 +192,24 @@ object Importer {
                     else -> raw
                 }
                 id = known.orEmpty().takeUnless { explicit(line) }.orEmpty()
-                val logo = tvgLogo.find(line)?.groupValues?.get(1).orEmpty()
-                if (id.isNotBlank() && logo.startsWith("https://") && usable(logo)) logos[id] = logo
+                if (world) {
+                    val tag = countryTag.find(line)?.groupValues?.get(1)
+                    if ('.' !in id || tag != null && !id.substringBefore('@').endsWith(".$tag",true)) id = ""
+                    geo = line.contains("[Geo-blocked]",true)
+                    intermittent = line.contains("[Not 24/7]",true)
+                }
+                image = tvgLogo.find(line)?.groupValues?.get(1).orEmpty()
+            } else if (world && (line.startsWith("#KODIPROP",true) || line.startsWith("#EXTVLCOPT",true) ||
+                    line.startsWith("#EXTHTTP",true) || line.startsWith("#EXT-X-KEY",true))) {
+                id = ""
             } else if (line.isNotEmpty() && !line.startsWith("#")) {
                 if (id.isNotBlank() && usable(line) && line.startsWith("https://") &&
                     (line.contains(".m3u8") || line.contains(".mpd")) && !sensitiveStream("",line)) {
-                    add(id, Source(line, freeTv = true))
+                    if (!world || !transient.containsMatchIn(line)) {
+                        if (image.startsWith("https://") && usable(image) && !transient.containsMatchIn(image) &&
+                            (!world || id !in logos)) logos[id] = image
+                        add(id, Source(line, geo = geo, intermittent = intermittent, freeTv = true))
+                    }
                 }
                 id = ""
             }
@@ -145,6 +219,11 @@ object Importer {
     // Individually checked public HLS endpoints. Pin the channel and regional
     // feed, never a signed CDN redirect. The regular metadata checks still apply.
     private val supplemental = listOf(
+        // Grenada Broadcasting Network, canonical adaptive playlist from live.gbn.gd.
+        Key("GBNTV.gd","SD") to Source("https://pub-73b7045b4de244a18ddddec828c5bedc.r2.dev/master.m3u8",720),
+        // Teleonline, matched via the broadcaster's own website.
+        Key("V2BeatTV.bg","SD") to Source("https://abr.de1se01.v2beat.live/playlist.m3u8",720),
+        Key("Portalfoxmix.cl","SD") to Source("https://panel.tvstream.cl:1936/8040/8040/playlist.m3u8",720),
         Key("KVFTV.fo","HD") to Source("https://play.kringvarp.fo/redirect/uttanlands/_definst_/smil:uttanlands.smil?type=m3u8"),
         Key("CanalSurAndalucia.es","SD") to Source("https://live-24-canalsur.interactvty.pro/9bb0f4edcb8946e79f5017ddca6c02b0/74cdbd1b401a7598ab8f3e9b5652c9909daa60dd4f6f96f28396a3f1cfd926f2.m3u8"),
         Key("OndaCadiz.es","SD") to Source("https://ondacadiztv.es:30443/octv/directo_multi/playlist.m3u8"),
@@ -229,18 +308,95 @@ object Importer {
         Key("ZvezdaPlus.ru","SD") to Source("https://tvzvezda.bonus-tv.ru/cdn/zvezdaplus/index.m3u8", 1080),
         Key("TotalmusicConcerts.uk","SD") to Source("https://cdn.global.elektamedia.com/live/c7eds/Totalmusic_Concerts/SA_LIVE_hls_enc/master.m3u8", 1080),
         Key("TotalmusicDance.uk","SD") to Source("https://cdn.global.elektamedia.com/live/c7eds/Totalmusic_Dance/SA_LIVE_hls_enc/master.m3u8", 1080),
+        // Official Russian broadcaster players, including a low-bandwidth option for Surgut.
+        Key("86.ru","SD") to Source("https://sitv.ru/hls/s86512.m3u8", 360),
+        Key("KaleidoscopeTV.ru","SD") to Source("https://serv25.vintera.tv/kaleidoscop/kaleidoscop_sd/playlist.m3u8", 576),
+        Key("MaturTV.ru","SD") to Source("https://public.streaming.matur-tv.ru/hls/h264_aac/stream.m3u8", 1080),
+        Key("S1.ru","SD") to Source("https://sitv.ru/hls/stv512.m3u8", 360),
+        Key("ShayanTV.ru","SD") to Source("https://shayanlive.mediacdn.ru/cdn/shayan/playlist.m3u8", 1080),
+        Key("SochiLive.ru","HD") to Source("https://serv30.vintera.tv:443/sochilive_site/sochi_stream/playlist.m3u8", 720),
+        Key("TBN.ru","SD") to Source("https://5d23269b3ec0c.streamlock.net:443/WEB_TBN/ngrp:TBN.stream-adaptive/playlist.m3u8", 720),
+        Key("TKR.ru","SD") to Source("https://live-tkr.cdnvideo.ru/tkr/tkr.sdp/playlist.m3u8", 720),
+        // M3U.CL regional and university listings. Keep the public playlist attribution.
+        Key("CanalSurPatagonia.cl","SD") to Source("https://v2.tustreaming.cl/fmarcoirirs/index.m3u8?PlaylistM3UCL", 720),
+        Key("ElRadar.cl","SD") to Source("https://panel.tvstream.cl:1936/xzfsepkbtx/xzfsepkbtx/playlist.m3u8?PlaylistM3UCL", 1080),
+        Key("ExprezionTV.cl","SD") to Source("https://stream2.blserver.cl/hls/expreziontv3/index.m3u8?PlaylistM3UCL", 1080),
+        Key("MaderoTV.cl","SD") to Source("https://v1.tustreaming.cl/maderoantofagasta/index.m3u8?PlaylistM3UCL", 1080),
+        Key("Maulevision.cl","SD") to Source("https://v2.tustreaming.cl/maulevisiontv/index.m3u8?PlaylistM3UCL", 1080),
+        Key("PudahuelTV.cl","SD") to Source("https://panel.tvstream.cl:1936/8000/8000/playlist.m3u8?PlaylistM3UCL", 1080),
+        Key("RTV.cl","SD") to Source("https://origin-us.streaminghd.cl/rtv/rtv/playlist.m3u8?PlaylistM3UCL", 720),
+        Key("RedVisionTelevision.cl","SD") to Source("https://tls-cl.cdnz.cl/livertv/live/playlist.m3u8?PlaylistM3UCL", 1080),
+        Key("TVElqui.cl","SD") to Source("https://panel.tvstream.cl:1936/campu/campu/playlist.m3u8?PlaylistM3UCL", 1080),
+        Key("TVM.cl","SD") to Source("https://origin.skarnetchile.com:8081/tvm-hd/index.m3u8?PlaylistM3UCL", 1080),
+        Key("TVQuintaRegion.cl","SD") to Source("https://stmv7.voxtvhd.com.br/tvquintaregion/tvquintaregion/playlist.m3u8?PlaylistM3UCL", 720),
+        Key("TVUCT.cl","SD") to Source("https://unlimited2-cl-isp.dps.live/uct/uct.smil/playlist.m3u8?PlaylistM3UCL", 1080),
+        Key("UESTV.cl","SD") to Source("https://stream-hls.castr.net/627c69e631b96a3b9b99c2db/live_14ff24d0ed9911f0bad5c55033ee00d0/rewind-3600.m3u8?PlaylistM3UCL", 1080),
+        Key("UTalcaTV.cl","SD") to Source("https://unlimited1-cl-isp.dps.live/campustv/campustv.smil/playlist.m3u8?PlaylistM3UCL", 1080),
+        Key("VLTV.cl","SD") to Source("https://andromeda2.trapemn.tv:1936/regionales/vltv.stream/playlist.m3u8?PlaylistM3UCL", 720),
+        Key("ZoomTecnologicoPlus.cl","SD") to Source("https://vivo.cdnvid.com/zoomtecnologico.m3u8?PlaylistM3UCL", 720),
+        // TDTChannels local stations.
+        Key("ArabiTVYecla.es","SD") to Source("https://servidor.islahostingla.com:3548/live/arabitvlive.m3u8", 1080),
+        Key("Onda15TV.es","SD") to Source("https://cloudvideo.servers10.com:8081/8034/index.m3u8", 720),
+        Key("TVHellin.es","SD") to Source("https://5940924978228.streamlock.net/directohellin/directohellin/playlist.m3u8", 1080),
+        // Broadcast Atlas official streams. ABC News belongs only to the Sydney feed.
+        Key("ABCNews.au","Sydney") to Source("https://abc-news-dmd-streams-1.akamaized.net/out/v1/abc83881886746b0802dc3e7ca2bc792/index.m3u8", 720),
+        Key("CNNIndonesia.id","SD") to Source("https://live.cnnindonesia.com/livecnn/smil:cnntv/chunklist.m3u8", 720),
+        Key("PamirTV.ca","SD") to Source("https://live.stream.cdn.pamirtv.com/ptv/d0dbe915091d400bd8ee7f27f0791303.sdp/index.m3u8", 1080),
+        Key("TVDen.tr","SD") to Source("https://canli.tvden.com.tr/hls/live.m3u8", 468),
+        Key("YerkirMedia.am","SD") to Source("https://yerkirmedia.am/yerkirmedia/live.m3u8", 1080),
     )
 
-    fun compile(dir: File, subdivisions: Map<String, String>, cities: Map<String, String>): List<Channel> {
+    // An unnamed stream is never sufficient. Local metadata is pinned to BOTH the
+    // exact public address and title. Reassignment to an upstream ID takes precedence.
+    private data class Edition(val id: String, val title: String, val genre: String)
+    private val editionId = Regex("""(?:Pluto-[a-f0-9]{24}|(?:Samsung|Vizio|Rakuten|Sofast|Xumo|Stirr|Tubi)-[a-f0-9]{16})\.[a-z]{2}""")
+    internal fun isEdition(id: String) = editionId.matches(id)
+    private fun reviewed(lines: List<String>): Map<String, Edition> {
+        val result = hashMapOf<String, Edition>()
+        val ids = hashSetOf<String>()
+        for (line in lines) {
+            if (line.isBlank() || line.startsWith("#")) continue
+            val fields = line.split('\t')
+            if (fields.size != 5) continue
+            val (id,title,genre,flag,url) = fields
+            if (flag != "false" || title.isBlank() || genre.isBlank() || !isEdition(id) ||
+                !url.startsWith("https://") || !url.endsWith(".m3u8") || '?' in url || '#' in url ||
+                !usable(url) || transient.containsMatchIn(url) || sensitiveStream("$title $genre",url)) continue
+            if (id.startsWith("Pluto-") && url != "https://jmp2.uk/plu-" + id.substringAfter('-').substringBefore('.') + ".m3u8") continue
+            require(ids.add(id) && url !in result) { "Duplicate edition $id" }
+            result[url] = Edition(id,title,genre)
+        }
+        return result
+    }
+
+    fun compile(dir: File, subdivisions: Map<String, String>, cities: Map<String, String>,
+                editionLines: List<String> = emptyList()): List<Channel> {
         val blocked = hashSetOf<String>()
         File(dir, "blocklist.json").rows { blocked.add(it.str("channel")) }
         val sources = linkedMapOf<Key, MutableList<Source>>()
         val suspect = hashSetOf<String>()
         val ids = hashSetOf<String>()
+        val approved = reviewed(editionLines)
+        val pinnedTitles = approved.values.mapTo(hashSetOf()) { it.title.lowercase() }
+        val unassigned = linkedMapOf<Edition, Source>()
+        val assigned = hashSetOf<String>()
         File(dir, "streams.json").rows { row ->
             val id = row.str("channel")
             val url = row.str("url")
-            if (id.isBlank() || id in blocked || !usable(url)) return@rows
+            if (id.isBlank()) {
+                val edition = approved[url] ?: return@rows
+                if (row.get("channel")?.isJsonNull == true && edition.id !in blocked &&
+                    row.str("title") == edition.title && row.str("feed").isBlank() &&
+                    row.str("referrer").isBlank() && row.str("user_agent").isBlank()) {
+                    val labels = row.list("labels")
+                    unassigned[edition] = Source(url, number.find(row.str("quality"))?.value?.toIntOrNull() ?: 0,
+                        geo = edition.id.startsWith("Pluto-") || "Geo-blocked" in labels,
+                        intermittent = "Not 24/7" in labels)
+                }
+                return@rows
+            }
+            assigned.add(url)
+            if (id in blocked || !usable(url)) return@rows
             if (sensitiveStream(row.str("title"),url)) suspect.add(id)
             val labels = row.list("labels")
             val quality = number.find(row.str("quality"))?.value?.toIntOrNull() ?: 0
@@ -274,9 +430,30 @@ object Importer {
             sources.getOrPut(key) { mutableListOf() }.add(source)
             ids.add(key.id)
         }
+        // A new directory may repeat an existing URL under a less specific ID.
+        // Retain the original feed even if that ID is hidden or blocked.
+        sources.values.forEach { group -> group.forEach { assigned.add(it.url) } }
+        val additions = linkedMapOf<Key, MutableList<Source>>()
+        for (file in international.keys) {
+            parseExtra(File(dir,file),extraLogos) { raw, source ->
+                val key = Key(raw.substringBefore('@'),raw.substringAfter('@',"SD"))
+                if (key.id !in blocked && key.id.isNotBlank() && source.url !in assigned && source.url !in approved) {
+                    additions.getOrPut(key) { mutableListOf() }.add(source.copy(freeTv = false))
+                    ids.add(key.id)
+                }
+            }
+        }
+        val reservedNames = hashSetOf<Pair<String,String>>()
         val channels = hashMapOf<String, Meta>()
         File(dir, "channels.json").rows { row ->
             val id = row.str("id")
+            if (unassigned.isNotEmpty()) {
+                val country = row.str("country")
+                for (name in row.list("alt_names") + row.str("name")) {
+                    val normalized = name.lowercase()
+                    if (normalized in pinnedTitles) reservedNames.add(country to normalized)
+                }
+            }
             if (id !in ids || row.str("closed").isNotEmpty()) return@rows
             val flag = row.get("is_nsfw")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
                 ?.asBoolean ?: return@rows
@@ -287,14 +464,27 @@ object Importer {
             val display = if (country in setOf("RU", "BY", "KZ", "KG", "UA"))
                 names.firstOrNull { cyrillic.containsMatchIn(it) } ?: names.first() else names.first()
             val aliases = names.joinToString(" ")
-            channels[id] = Meta(display, aliases, country, cats.ifEmpty { listOf("other") },
+            channels[id] = Meta(display, aliases, country, if (cats.isEmpty() || cats == listOf("other")) additionalGenres[id] ?: listOf("other") else cats,
                 flag || id in suspect || explicit(id + " " + aliases + " " + cats.joinToString()))
         }
 
+        for ((edition, source) in unassigned) {
+            val country = edition.id.substringAfterLast('.').uppercase()
+            if (source.url in assigned || edition.id in channels ||
+                !reservedNames.add(country to edition.title.lowercase())) continue
+            val platform = edition.id.substringBefore('-')
+            channels[edition.id] = Meta(edition.title, "$platform TV", country, listOf(edition.genre), false)
+            sources[Key(edition.id,"SD")] = mutableListOf(source)
+        }
+
         val feeds = hashMapOf<Key, Feed>()
+        val standardFeeds = hashMapOf<String,Key>()
         File(dir, "feeds.json").rows { row ->
             val key = Key(row.str("channel"), row.str("id"))
-            if (key !in sources) return@rows
+            // Some indexes omit @HD on channels whose only national feed is HD.
+            // Never use a language or city feed to fill that gap.
+            if (key.version in standard && Key(key.id,"SD") in additions) standardFeeds[key.id] = key
+            else if (key !in sources && key !in additions) return@rows
             val areas = row.list("broadcast_area").mapNotNull {
                 when {
                     it.startsWith("s/") -> it.drop(2)
@@ -307,6 +497,18 @@ object Importer {
             feeds[key] = Feed(name, areas, row.list("timezones"))
         }
 
+        for ((key, group) in additions) {
+            val meta = channels[key.id] ?: continue
+            if (meta.restricted || key.id in suspect) continue
+            val destination = when {
+                key in feeds || key in sources -> key
+                key.version == "SD" -> standardFeeds[key.id] ?: continue
+                else -> continue
+            }
+            for (source in group) if (assigned.add(source.url)) {
+                sources.getOrPut(destination) { mutableListOf() }.add(source)
+            }
+        }
         val logos = hashMapOf<Key, String>()
         val logoFile = File(dir, "logos.json")
         if (logoFile.isFile) logoFile.rows { row ->
@@ -360,8 +562,8 @@ object Importer {
                 logos[key], logos[Key(key.id, "")], logos[Key(key.id, "HD")],
                 logos[Key(key.id, "SD")], extraLogos[key.id]
             ).distinct()
-            Channel(key.id + (if (variant.isEmpty()) "" else "@" + key.version),
-                meta.name + variant, meta.aliases, meta.country,
+            val id = key.id + (if (variant.isEmpty()) "" else "@" + key.version)
+            Channel(id, meta.name + variant, meta.aliases + additionalGuideIds[id].orEmpty(), meta.country,
                 if (restricted) listOf("xxx") else meta.categories,
                 areas.map { Labels.region(it, subdivisions[it] ?: it) },
                 Labels.zones(meta.country, key.version, areas, feed?.zones.orEmpty()),

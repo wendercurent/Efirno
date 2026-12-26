@@ -34,7 +34,7 @@ class SnapshotTest {
         File(dir, "cities.json").rows {
             if (it.str("subdivision").isNotEmpty()) cities[it.str("code")] = it.str("subdivision")
         }
-        val channels = Importer.compile(dir, subdivisions, cities).mapNotNull { channel ->
+        val channels = Importer.compile(dir, subdivisions, cities, File(asset.parent,"editions.tsv").readLines()).mapNotNull { channel ->
             val sources = channel.sources.filter { publishable(it.url) && publishable(it.referer) }
             if (sources.isEmpty()) null else channel.copy(sources = sources, logos = channel.logos.filter(::publishable))
         }

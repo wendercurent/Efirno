@@ -36,6 +36,7 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
     private val languages = Languages.shared
     private val trip = player.journey
     val wide = tv || a.resources.configuration.screenWidthDp >= 670
+    private val compactTv = tv && a.resources.configuration.screenHeightDp <= 620
     private val nav = a.line(true)
     private val body = a.line(true)
     private val viewport = ScrollView(a).apply { addView(body); isFocusable = false }
@@ -45,13 +46,14 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
     var section = if (wide) 0 else -1
         private set
     private var taps = 0
+    private var networkExpanded = false
     private val tabs = listOf(
-        Triple(R.drawable.ic_play,tr("Эфир","Playback"),tr("Качество, соединение","Quality, connection")),
+        Triple(R.drawable.ic_play,tr("Эфир","Playback"),tr("Качество, запуск и проверка каналов","Quality, startup and channel checks")),
         Triple(R.drawable.ic_cc,tr("Субтитры","Subtitles"),tr("Оформление и перевод","Appearance and translation")),
-        Triple(R.drawable.ic_mic,tr("Распознавание","Speech recognition"),tr("Голосовые субтитры и модели","Voice captions and models")),
+        Triple(R.drawable.ic_mic,tr("Распознавание","Speech recognition"),tr("Субтитры из речи в эфире","Captions from speech")),
         Triple(R.drawable.ic_guide,tr("Телепрограмма","TV guide"),tr("Расписание и перевод передач","Listings and translation")),
         Triple(R.drawable.ic_shuffle,tr("Вокруг света","World tour"),tr("Карта и история","Map and history")),
-        Triple(R.drawable.ic_remote,tr("Приложение","App"),tr("Язык, пульт и каталог","Language, remote, catalogue")),
+        Triple(R.drawable.ic_remote,tr("Приложение","App"),tr("Язык, пульт, оформление и каталог","Language, remote, theme and catalogue")),
         Triple(R.drawable.ic_owl,tr("Об Эфирно","About Efirno"),tr("Версия и обновления","Version and updates"))
     )
     private val off get() = tr("Выкл","Off")
@@ -88,12 +90,12 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         val layout = a.line(true).apply {
             gravity = Gravity.TOP
             val h = if (wide) 22 else 14
-            padding(h,10)
+            padding(h,if(compactTv) 5 else 10)
             place(a.line().apply {
                 place(back,a.dp(44),a.dp(44))
                 place(heading,0,WRAP,1f,14)
                 place(a.efirnoLogo(),a.dp(if (wide) 110 else 78),a.dp(34))
-            },MATCH,top=4,bottom=12)
+            },MATCH,top=if(compactTv) 0 else 4,bottom=if(compactTv) 5 else 12)
             place(a.line().apply {
                 gravity = Gravity.TOP
                 place(rail,if (wide) a.dp(225) else MATCH,MATCH)
@@ -219,28 +221,39 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
     }
 
     private fun button(title: String, sub: String, icon: Int, progress: (() -> TransferStatus?)? = null,
-                       warning: String = "", click: () -> Unit) = a.line().apply {
+                       warning: String = "", checked: Boolean? = null, click: () -> Unit) = a.line().apply {
         isFocusable = true
-        minimumHeight = a.dp(50)
-        padding(13,11)
+        minimumHeight = a.dp(if(compactTv) 42 else 50)
+        padding(13,if(compactTv) 6 else 11)
         background = a.states(0xff182635.toInt(),14)
         if (icon != 0) place(ImageView(a).apply { setImageResource(icon); setColorFilter(mint) },a.dp(21),a.dp(21),right=12)
         place(a.line(true).apply {
             place(label(title,15,bright,true),MATCH)
-            if (sub.isNotBlank()) place(label(sub,13,muted),MATCH,top=4)
+            if (sub.isNotBlank()) place(label(sub,13,muted),MATCH,top=if(compactTv) 2 else 4)
             if (progress != null) meter(progress)
             if (warning.isNotEmpty()) place(label(warning,13,0xffffbc83.toInt()),MATCH,top=6)
         },0,WRAP,1f)
-        if (!wide || icon == 0) place(a.text("›",22,mint),left=8)
+        if (checked != null) {
+            // One focus target for the whole row, including the visual indicator.
+            contentDescription = title + " · " + if (checked) on else off
+            place(android.widget.Switch(a).apply {
+                isChecked = checked
+                isClickable = false
+                isFocusable = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                thumbTintList = ColorStateList.valueOf(if(checked) mint else muted)
+                trackTintList = ColorStateList.valueOf(if(checked) 0xff297e72.toInt() else 0xff485666.toInt())
+            },left=10)
+        } else if (!wide || icon == 0) place(a.text("›",22,mint),left=8)
         setOnClickListener { click() }
     }
 
     private fun row(title: String, value: String = "", id: String = title,
-                    progress: (() -> TransferStatus?)? = null, warning: String = "", action: () -> Unit) {
-        val tile = button(title,value,0,progress,warning,action)
+                    progress: (() -> TransferStatus?)? = null, warning: String = "", checked: Boolean? = null, action: () -> Unit) {
+        val tile = button(title,value,0,progress,warning,checked,action)
         tile.tag = id
         tile.setOnFocusChangeListener { _,focused -> if (focused) focusTag = id }
-        body.place(tile,MATCH,top=5)
+        body.place(tile,MATCH,top=if(compactTv) 3 else 5)
     }
 
     private fun note(msg: String, warning: Boolean = false) {
@@ -249,16 +262,16 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
 
     private fun banner(title: String, sub: String) {
         body.place(a.line(true).apply {
-            padding(16,14)
+            padding(16,if(compactTv) 7 else 14)
             background = SettingsGlow(a.dp(18).toFloat())
-            place(label(title,if (wide) 21 else 18,mint,true),MATCH)
-            place(label(sub,13,bright),MATCH,top=6)
+            place(label(title,if (wide && !compactTv) 21 else 18,mint,true),MATCH)
+            place(label(sub,13,bright),MATCH,top=if(compactTv) 2 else 6)
         },MATCH,bottom=4)
     }
 
     private fun toggle(key: String, title: String, default: Boolean, action: () -> Unit = {}) {
         val value = prefs.getBoolean(key,default)
-        row(title,if (value) on else off) { prefs.edit().putBoolean(key,!value).apply(); action(); populate() }
+        row(title,checked=value) { prefs.edit().putBoolean(key,!value).apply(); action(); populate() }
     }
 
     private fun choose(title: String, entries: List<String>, index: Int, pick: (Int) -> Unit) {
@@ -285,38 +298,57 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         val (_,title,sub) = tabs[section]
         when (section) {
             0 -> {
-                banner(tr("Прямой эфир","Live TV"),tr("Плеер учитывает время запуска и сбои. Источник запоминается после 30 секунд непрерывного просмотра.",
-                    "The player learns from startup time and stalls. A source is saved after 30 seconds of continuous playback."))
+                banner(tr("Просмотр каналов","Watching TV"),
+                    tr("Если видео часто останавливается, попробуйте качество 720p или 480p.",
+                        "If playback keeps pausing, try 720p or 480p."))
                 row(tr("Качество видео","Video quality"),if (player.limit == 0) tr("Авто","Auto") else "${player.limit}p") { open(Option.QUALITY) }
-                val mode = tr("Буферизация","Buffering")
-                val smart = tr("Умная · по истории сбоев и типу сети","Smart · based on stalls and network type")
-                row(mode,if (player.smart) smart else player.bufferMode.label) {
-                    choose(mode,listOf(tr("Быстрый · меньше ожидания","Fast · shorter wait"),
-                        tr("Сбалансированный","Balanced"),tr("Стабильный · запас до 15 с от эфира","Stable · target 15 s behind live"),smart),
-                        if (player.smart) 3 else player.bufferMode.ordinal) {
-                        prefs.edit().putBoolean("buffer.smart",it==3).putInt("buffer",if (it==3) 1 else it).apply()
-                    }
+                val startup=tr("При запуске","When the app opens")
+                val screens=listOf(tr("Главная","Home"),tr("Последний канал","Last channel"))
+                val initial=if (prefs.getBoolean("simple",false)) 1 else 0
+                row(startup,screens[initial]) {
+                    choose(startup,screens,initial) { prefs.edit().putBoolean("simple",it==1).apply() }
                 }
-                if (player.smart) note(tr("Быстрый старт на проверенном источнике. После сбоев увеличиваем запас при подключении и дольше держим сниженное качество.",
-                    "Quick start for reliable sources. After stalls, allow more buffer on connection and keep a lower resolution for longer."))
                 toggle("remember",tr("Помнить качество и субтитры по каналам","Remember quality and subtitles per channel"),true) {
                     cc.forChannel(player.channel); cc.refreshVoice()
                 }
-                if (android.os.Build.VERSION.SDK_INT >= 34) toggle("http.modern",tr("HTTP/2 и HTTP/3 при поддержке","HTTP/2 and HTTP/3 when supported"),true)
-                note(tr("Настройки сети действуют со следующего подключения. Запас зависит от вещателя.",
-                    "Network settings apply on the next connection. The buffer depends on the broadcaster."))
-                toggle("assist",tr("Помогать при проблемах с эфиром","Automatic recovery"),true)
-                toggle("simple",tr("Просто телевизор · открывать последний канал","Simple TV · resume last channel"),false)
+                toggle("assist",tr("Восстанавливать эфир после сбоев","Recover automatically after interruptions"),true)
                 row(tr("Номера каналов","Channel numbers"),tr("Назначение через меню канала","Assign via the channel menu")) { open(Option.NUMBERS) }
-                row(tr("Состояние телевидения","TV health"),player.reception.networkLabel()) { open(Option.HEALTH) }
+                body.place(label(tr("Проверка каналов","Channel checks"),16,mint,true),MATCH,left=4,top=if(compactTv) 10 else 18,bottom=3)
+                row(tr("Проверить мои каналы","Check my channels"),
+                    tr("Выберите каналы для проверки сигнала или видео","Choose channels to test for a signal or video")) { dismiss();open(Option.CHECK) }
+                row(tr("Что означают отметки сигнала?","What do signal labels mean?")) { dismiss(); open(Option.SIGNAL) }
+                row(tr("Статистика избранных каналов","Favourite channel statistics"),player.reception.networkLabel()) { open(Option.HEALTH) }
                 toggle("probe.visible",tr("Автопроверка видимых каналов","Check visible channels automatically"),false) {
                     (a as? MainActivity)?.probePreferenceChanged()
                 }
                 note(tr("В безлимитной сети приложение запрашивает короткие фрагменты с HTTPS-серверов видимых каналов. Серверы видят ваш IP. Личный плейлист исключён.",
                     "On unmetered networks, Efirno requests short samples from visible channels over HTTPS. Stream servers see your IP. Personal playlists are excluded."))
-                row(tr("Проверить мои каналы","Check my channels"),tr("Сигнал или видео на устройстве","Signal or on-device video test")) { dismiss();open(Option.CHECK) }
-                row(tr("Диагностика эфира","Stream diagnostics")) { open(Option.DIAGNOSE) }
-                row(tr("Проверить сигнал","Check signal")) { dismiss(); open(Option.SIGNAL) }
+                row(if (networkExpanded) tr("Скрыть дополнительные настройки","Hide advanced settings")
+                    else tr("Дополнительно","Advanced"),
+                    tr("Загрузка видео, подключение и диагностика","Video buffer, connection and diagnostics"),"advancedNetwork") {
+                    networkExpanded = !networkExpanded
+                    populate()
+                    if (networkExpanded) viewport.post {
+                        body.findViewWithTag<View>("advancedNetwork")?.let { viewport.smoothScrollTo(0,it.top) }
+                    }
+                }
+                if (networkExpanded) {
+                    val mode = tr("Запас видео при загрузке","Video buffer")
+                    val smart = tr("Авто · с учётом сбоев и сети","Auto · based on interruptions and network type")
+                    row(mode,if (player.smart) smart else player.bufferMode.label) {
+                        choose(mode,listOf(tr("Быстрый · меньше ожидания","Fast · shorter wait"),
+                            tr("Сбалансированный","Balanced"),tr("Стабильный · запас до 15 с от эфира","Stable · target 15 s behind live"),smart),
+                            if (player.smart) 3 else player.bufferMode.ordinal) {
+                            prefs.edit().putBoolean("buffer.smart",it==3).putInt("buffer",if (it==3) 1 else it).apply()
+                        }
+                    }
+                    if (player.smart) note(tr("Быстрый старт на проверенном источнике. После сбоев увеличиваем запас при подключении и дольше держим сниженное качество.",
+                        "Quick start for reliable sources. After stalls, allow more buffer on connection and keep a lower resolution for longer."))
+                    if (android.os.Build.VERSION.SDK_INT >= 34) toggle("http.modern",tr("HTTP/2 и HTTP/3 при поддержке","HTTP/2 and HTTP/3 when supported"),true)
+                    note(tr("Настройки сети действуют со следующего подключения. Запас зависит от вещателя.",
+                        "Network settings apply on the next connection. The buffer depends on the broadcaster."))
+                    row(tr("Диагностика эфира","Stream diagnostics")) { open(Option.DIAGNOSE) }
+                }
             }
             1 -> subtitles()
             2 -> recognition()
@@ -396,6 +428,16 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
     }
 
     private fun updates() {
+        if (BuildConfig.APPLICATION_ID.endsWith(".debug")) {
+            banner(tr("Эфирно Тест","Efirno Test") + "  " + BuildConfig.VERSION_NAME,
+                tr("Для обновления установите новый тестовый APK. Каталог обновляется отдельно.",
+                    "Install a new test APK to update this build. The catalogue updates separately."))
+        } else releaseUpdates()
+        row(tr("Все версии на GitHub","All releases on GitHub")) { open(Option.RELEASES) }
+        row("GitHub","wendercurent/Efirno") { open(Option.GITHUB) }
+    }
+
+    private fun releaseUpdates() {
         val last = prefs.getLong("lastCheck",0L)
         val checked = if (last == 0L) tr("Проверить на GitHub","Check GitHub") else
             tr("Последняя проверка · ","Last checked · ") +
@@ -414,8 +456,6 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
             }
         }
         toggle("checkUpdates",tr("Проверять раз в сутки","Check daily"),true)
-        row(tr("Все версии на GitHub","All releases on GitHub")) { open(Option.RELEASES) }
-        row("GitHub","wendercurent/Efirno") { open(Option.GITHUB) }
     }
 
     private fun installDialog(m: SpeechModel) {
@@ -529,8 +569,8 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
     private fun recognition() {
         val active = cc.selectedModel
         val available = speech.memory().availMem / 1000000
-        banner(tr("Голосовые субтитры","Voice captions"),
-            tr("Скачайте модель языка, на котором говорят в эфире. Нажмите на неё ещё раз и выберите режим. Vosk слушает звук плеера на устройстве без микрофона. Язык перевода задаётся в «Субтитрах».",
+        banner(tr("Субтитры из речи","Captions from speech"),
+            tr("Выберите язык, на котором говорят в эфире, и скачайте модель. Нажмите на неё ещё раз для выбора режима. Звук обрабатывается на устройстве без микрофона. Перевод включается в «Субтитрах».",
                "Download a model for the spoken language. Select it again to choose a mode. Vosk uses player audio locally without a microphone. Choose the translation language under Subtitles."))
         val modes = listOf(tr("Только дорожка канала","Channel track only"),
             tr("Авто · когда канал не передаёт текст","Auto · when the channel has no captions"),

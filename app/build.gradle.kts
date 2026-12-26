@@ -10,8 +10,8 @@ android {
         applicationId = "tv.volna.live"
         minSdk = 23
         targetSdk = 35
-        versionCode = 17
-        versionName = "2.5.1"
+        versionCode = 18
+        versionName = "2.6.0"
         providers.gradleProperty("efirnoAbi").orNull?.let { ndk.abiFilters += it }
     }
     // Keep an optional, device-local programme cache out of distributable builds.
@@ -26,12 +26,26 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildTypes {
+        debug {
+            // The debug certificate cannot update the signed public app.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-test"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "speech.pro")
         }
+        // Measure release performance on the TV without replacing the public app.
+        create("benchmark") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-test"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
     }
+    sourceSets.getByName("benchmark").res.srcDir("src/debug/res")
 }
 
 dependencies {

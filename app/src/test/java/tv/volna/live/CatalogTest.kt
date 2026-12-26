@@ -80,6 +80,36 @@ class CatalogTest {
         }
     }
 
+    @Test fun broadcasterAdditionsRespectRegionsAndDoNotDuplicateUpstreamStreams() {
+        val dir = folder.root
+        File(dir, "blocklist.json").writeText("""[{"channel":"TBN.ru"}]""")
+        File(dir, "channels.json").writeText("""[
+            {"id":"ShayanTV.ru","country":"RU","name":"Shayan TV","alt_names":["Шаян ТВ"],"is_nsfw":false},
+            {"id":"TBN.ru","country":"RU","name":"TBN","is_nsfw":false},
+            {"id":"ABCNews.au","country":"AU","name":"ABC News","is_nsfw":false},
+            {"id":"MaderoTV.cl","country":"CL","name":"Madero TV","is_nsfw":false}
+        ]""")
+        File(dir, "feeds.json").writeText("""[
+            {"channel":"ShayanTV.ru","id":"SD","broadcast_area":["s/RU-TA"]},
+            {"channel":"ABCNews.au","id":"Sydney","name":"Sydney"},
+            {"channel":"ABCNews.au","id":"Perth","name":"Perth"}
+        ]""")
+        File(dir, "streams.json").writeText("""[
+            {"channel":"ShayanTV.ru","feed":"HD","url":"https://shayanlive.mediacdn.ru/cdn/shayan/playlist.m3u8","quality":"1080p"},
+            {"channel":"ABCNews.au","feed":"Perth","url":"https://tv.example/perth.m3u8"}
+        ]""")
+        val rows = Importer.compile(dir, emptyMap(), emptyMap()).associateBy { it.id }
+        assertEquals(setOf("ShayanTV.ru", "ABCNews.au@Sydney", "ABCNews.au@Perth", "MaderoTV.cl"), rows.keys)
+        with(rows.getValue("ShayanTV.ru")) {
+            assertEquals("Шаян ТВ", name)
+            assertEquals(listOf("Татарстан"), regions)
+            assertEquals(1, sources.size)
+        }
+        assertEquals("https://tv.example/perth.m3u8", rows.getValue("ABCNews.au@Perth").sources.single().url)
+        assertTrue(rows.getValue("ABCNews.au@Sydney").sources.single().url.startsWith("https://abc-news-"))
+        assertEquals(1080, rows.getValue("MaderoTV.cl").bestHeight)
+    }
+
     @Test fun pinNeedsCorrectDigitsAndUniqueSalt() {
         assertFalse(Pin.valid("123"))
         assertFalse(Pin.valid("12xy"))

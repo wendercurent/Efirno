@@ -1,0 +1,4 @@
+<resources>
+    <!-- TV launchers may show only the banner, without the app name. -->
+    <color name="efirno_background">#39295C</color>
+</resources>

@@ -9,6 +9,35 @@ import java.util.concurrent.Executors
 
 enum class Signal { UNKNOWN, CHECKING, RESPONDS, VIDEO, FAILED }
 
+internal enum class SignalBadge {
+    NONE, CHECKING, RESPONDS, VIDEO, STABLE, RELIABLE, FAILED, UNSTABLE;
+
+    val label get() = when (this) {
+        NONE -> ""
+        CHECKING -> tr("Проверка…","Checking…")
+        RESPONDS -> tr("Есть сигнал","Signal found")
+        VIDEO -> tr("Есть видео","Video found")
+        STABLE -> tr("Стабильно","Stable")
+        RELIABLE -> tr("Надёжный","Reliable")
+        FAILED -> tr("Нет ответа","No response")
+        UNSTABLE -> tr("Нестабильно","Unstable")
+    }
+}
+
+internal fun signalBadge(state: Signal, record: PlaybackRecord?, now: Long,
+                         frame: Boolean, stableSource: Boolean): SignalBadge = when {
+    state == Signal.FAILED -> SignalBadge.FAILED
+    record?.reliable(now) == true -> SignalBadge.RELIABLE
+    record?.confirmed(now) == true -> SignalBadge.STABLE
+    state == Signal.VIDEO -> if (stableSource) SignalBadge.STABLE else SignalBadge.VIDEO
+    record != null && record.failures > 1 && record.lastFailure > record.time &&
+        now - record.lastFailure in 0..900000 -> SignalBadge.UNSTABLE
+    state == Signal.RESPONDS -> SignalBadge.RESPONDS
+    state == Signal.CHECKING -> SignalBadge.CHECKING
+    frame -> SignalBadge.VIDEO
+    else -> SignalBadge.NONE
+}
+
 internal fun channelSignal(results: List<Signal>, checking: Boolean): Signal = when {
     Signal.VIDEO in results -> Signal.VIDEO
     Signal.RESPONDS in results -> Signal.RESPONDS

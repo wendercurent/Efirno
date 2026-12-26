@@ -5,17 +5,48 @@ import java.util.TimeZone
 
 object Labels {
     private val language = Locale.forLanguageTag("ru")
-    private val countries = Locale.getISOCountries().associateWith {
-        Locale.Builder().setRegion(it).build().getDisplayCountry(language)
+    private val countries = java.util.concurrent.ConcurrentHashMap<String,String>()
+    private val englishCountries = java.util.concurrent.ConcurrentHashMap<String,String>()
+    private fun countryName(code: String, english: Boolean): String {
+        if (code.length != 2 || code.any { it !in 'A'..'Z' }) return code
+        val names = if (english) englishCountries else countries
+        return names.getOrPut(code) {
+            Locale.Builder().setRegion(code).build().getDisplayCountry(if (english) Locale.ENGLISH else language)
+                .ifEmpty { code }
+        }
+    }
+    fun country(code: String): String = if (!Lang.english) russianCountry(code)
+        else countryName(if(code=="UK") "GB" else code,true)
+
+    fun russianCountry(code: String): String = if (code == "UK") "Великобритания" else countryName(code,false)
+
+    fun compactCountry(code: String): String = when (code) {
+        "US" -> tr("США","USA")
+        "UK","GB" -> tr("Великобритания","UK")
+        else -> country(code)
     }
 
-    private val englishCountries by lazy { Locale.getISOCountries().associateWith {
-        Locale.Builder().setRegion(it).build().getDisplayCountry(Locale.ENGLISH)
-    } }
-    fun country(code: String): String = if (!Lang.english) russianCountry(code)
-        else englishCountries[if(code=="UK") "GB" else code] ?: code
+    fun channelCount(size: Int, english: Boolean = Lang.english): String {
+        if (english) return if (size == 1) "1 channel" else "$size channels"
+        val suffix = when {
+            size % 100 in 11..14 -> "ов"
+            size % 10 == 1 -> ""
+            size % 10 in 2..4 -> "а"
+            else -> "ов"
+        }
+        return "$size канал$suffix"
+    }
 
-    fun russianCountry(code: String): String = if (code == "UK") "Великобритания" else countries[code] ?: code
+    fun sourceCount(size: Int, english: Boolean = Lang.english): String {
+        if (english) return if (size == 1) "1 source" else "$size sources"
+        val noun = when {
+            size % 100 in 11..14 -> "источников"
+            size % 10 == 1 -> "источник"
+            size % 10 in 2..4 -> "источника"
+            else -> "источников"
+        }
+        return "$size $noun"
+    }
 
     val categories = mapOf(
         "auto" to "Авто", "animation" to "Анимация", "business" to "Бизнес",
