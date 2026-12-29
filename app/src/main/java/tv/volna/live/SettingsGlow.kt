@@ -31,10 +31,11 @@ internal class SettingsGlow(private val radius: Float = 0f) : Drawable() {
         base.shader = if (radius == 0f) {
             RadialGradient(area.left + w * .09f, area.top - h * .09f,
                 minOf(w,h) * .99f,
-                intArrayOf(0xff114045.toInt(),0xff102937.toInt(),0xff0c1825.toInt(),0xff090e17.toInt()),
+                intArrayOf(Appearance.tint(0xff041323.toInt(),22),Appearance.tint(0xff09192a.toInt(),9),
+                    0xff0c1825.toInt(),0xff090e17.toInt()),
                 floatArrayOf(0f,.30f,.65f,1f), Shader.TileMode.CLAMP)
         } else LinearGradient(area.left,area.top,area.right,area.bottom,
-            0xff13463f.toInt(),0xff183247.toInt(),Shader.TileMode.CLAMP)
+            Appearance.tint(0xff051623.toInt(),24),Appearance.tint(0xff11243d.toInt(),7),Shader.TileMode.CLAMP)
     }
     override fun draw(canvas: Canvas) {
         canvas.drawRoundRect(area,radius,radius,base)

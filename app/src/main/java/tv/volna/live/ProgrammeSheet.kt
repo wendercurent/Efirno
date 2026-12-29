@@ -126,7 +126,7 @@ internal class ProgrammeSheet(private val a: Activity, private val channel: Chan
                 tag = s.start
                 isFocusable = true
                 padding(if (wide) 17 else 12,12)
-                background = a.states(if (live) 0xff113938.toInt() else if (chosen) 0xff1d384b.toInt() else 0xff182738.toInt(),14)
+                background = a.states(if (live) deep else if (chosen) 0xff1d384b.toInt() else 0xff182738.toInt(),14)
                 setOnClickListener {
                     if (s.start <= System.currentTimeMillis()) { dialog.dismiss(); play(s) }
                     else {

@@ -6,7 +6,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class SnapshotTest {
-    private val dir = File("../.tools/data")
+    private val dir = File(System.getenv("EFIRNO_SNAPSHOT_DATA") ?: "../.tools/data")
     private val asset = File("src/main/assets/catalog.bin")
 
     // Keep signed URLs and device-specific parameters out of the public, long-lived snapshot.
@@ -34,7 +34,10 @@ class SnapshotTest {
         File(dir, "cities.json").rows {
             if (it.str("subdivision").isNotEmpty()) cities[it.str("code")] = it.str("subdivision")
         }
-        val channels = Importer.compile(dir, subdivisions, cities, File(asset.parent,"editions.tsv").readLines()).mapNotNull { channel ->
+        val editions = File(asset.parent, "editions.tsv").readLines()
+        val channels = File(asset.parent, "fast.tsv").useLines {
+            Importer.compile(dir, subdivisions, cities, editions, it)
+        }.mapNotNull { channel ->
             val sources = channel.sources.filter { publishable(it.url) && publishable(it.referer) }
             if (sources.isEmpty()) null else channel.copy(sources = sources, logos = channel.logos.filter(::publishable))
         }

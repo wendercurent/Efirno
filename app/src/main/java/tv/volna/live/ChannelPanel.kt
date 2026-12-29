@@ -16,7 +16,7 @@ internal enum class ChannelTool(val icon: Int) {
     val title get() = when (this) {
         LAYOUT -> tr("Вид каналов","Channel layout")
         FILTERS -> tr("Фильтры","Filters")
-        SIGNAL -> tr("Проверить сигнал","Check signal")
+        SIGNAL -> tr("Сигнал","Signal")
         DEVICE -> Shelf.DEVICE.title
         STARTED -> Shelf.STARTED.title
         CAPTIONS -> tr("Были субтитры","Seen with CC")
@@ -121,16 +121,17 @@ internal class ChannelPanel(
     private var searching = false
     private var active = emptySet<ChannelTool>()
     private val gap = host.dp(if (tv) 6 else 5)
+    private val actionHeight = host.dp(if (tv) host.tvActionHeight() else 44)
 
     init {
         gravity = Gravity.CENTER_VERTICAL
         orientation = HORIZONTAL
-        padding(0,if (tv) 4 else 2)
+        padding(0,if (tv && !host.compactTvControls()) 4 else 2)
         place(logo,host.dp(94),host.dp(42),right=8)
         if (tv) place(location,host.dp(128),host.dp(48))
         place(divider,host.dp(1),host.dp(24),left=5,right=12)
         place(shortcuts)
-        place(overflow,WRAP,host.dp(44))
+        place(overflow,WRAP,actionHeight)
         place(next,0,WRAP,1f)
         place(clock,left=12,right=4)
         place(magnifier,host.dp(44),host.dp(44))
@@ -139,7 +140,7 @@ internal class ChannelPanel(
 
     private fun button(label: String, icon: Int, click: () -> Unit) = host.action(label,click).apply {
         textSize = if (tv) 14f else 13f
-        padding(if (tv) 12 else 7,0)
+        padding(if (tv) 10 else 7,0)
         symbol(icon,muted,if (tv) 17 else 16)
         compoundDrawablePadding = context.dp(if (tv) 6 else 4)
         background = context.states(panel,12)
@@ -147,7 +148,7 @@ internal class ChannelPanel(
 
     private fun bindOrder() {
         shortcuts.removeAllViews()
-        for (tool in layout.order) shortcuts.place(buttons.getValue(tool),WRAP,host.dp(44),
+        for (tool in layout.order) shortcuts.place(buttons.getValue(tool),WRAP,actionHeight,
             right = if (tv) 6 else 5)
     }
 
@@ -165,16 +166,17 @@ internal class ChannelPanel(
             val color = if (on) mint else bright
             button.text = when {
                 !tv && tool == ChannelTool.LAYOUT -> tr("Вид","View")
-                !tv && tool == ChannelTool.SIGNAL && !on -> tr("Сигнал","Signal")
+                !tv && tool == ChannelTool.SIGNAL && !on -> tool.title
                 else -> label
             }
             button.contentDescription = when {
+                tool == ChannelTool.SIGNAL -> tr("Проверка и фильтр сигнала","Signal checks and filter") + " · " + label
                 on && tool != ChannelTool.FILTERS -> tr("Снять фильтр","Clear filter") + " · " + label
                 tool == ChannelTool.LAYOUT -> tool.title + " · " + label
                 else -> label
             }
             button.setTextColor(color)
-            button.symbol(if (on && tool != ChannelTool.FILTERS) R.drawable.ic_close else tool.icon,
+            button.symbol(if (on && tool != ChannelTool.FILTERS && tool != ChannelTool.SIGNAL) R.drawable.ic_close else tool.icon,
                 if (on) mint else muted,if (tv) 17 else 16)
             button.compoundDrawablePadding = host.dp(if (tv) 6 else 4)
             button.background = host.states(if (on) deep else panel,12)
@@ -188,29 +190,26 @@ internal class ChannelPanel(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val header = tv && !searching
-        val showLogo = header && w >= host.dp(880)
-        val showClock = header && w >= host.dp(780)
-        logo.appear(showLogo)
         if (tv) location.appear(header)
         divider.appear(header && w >= host.dp(530))
-        clock.appear(showClock)
         magnifier.appear(header)
-        // Keep the TV controls in place as counts and the signal filter label change.
-        if (tv && header) buttons.getValue(ChannelTool.SIGNAL).apply {
-            val width = ceil(paint.measureText(ChannelTool.SIGNAL.title)).toInt() + compoundPaddingLeft + compoundPaddingRight
-            if (minimumWidth != width) minimumWidth = width
-        }
-        val locationWidth = (maxOf(region.naturalWidth(),count.naturalWidth(),if(header && w>=host.dp(750)) host.dp(157) else 0) + host.dp(16))
+        // Reserve enough space for progress without sacrificing the fourth shortcut.
+        val locationWidth = (maxOf(region.naturalWidth(),if(header && w>=host.dp(750)) host.dp(120) else 0) + host.dp(16))
             .coerceIn(host.dp(104),host.dp(188))
             .coerceAtMost(w / 4)
         if (tv) location.layoutParams.width = locationWidth
         var room = w - overflow.naturalWidth() - host.dp(3)
         if (header) room -= locationWidth + host.dp(44)
         if (divider.visibility == VISIBLE) room -= host.dp(18)
-        if (showLogo) room -= host.dp(102)
-        if (showClock) room -= clock.naturalWidth() + host.dp(16)
         val widths = items.associate { it.tool to buttons.getValue(it.tool).naturalWidth() + gap }
         val shown = fittingTools(layout,widths,room,active)
+        // Keep user-selected actions ahead of decorative chrome on smaller TVs.
+        room -= shown.sumOf { widths.getValue(it) }
+        val clockWidth = clock.naturalWidth() + host.dp(16)
+        clock.appear(header && w >= host.dp(780) && room >= clockWidth)
+        if (clock.visibility == VISIBLE) room -= clockWidth
+        logo.appear(header && w >= host.dp(880) && room >= host.dp(102))
+        if (logo.visibility == VISIBLE) room -= host.dp(102)
         val hiddenActive = active.any { it !in shown }
         if (overflow.isSelected != hiddenActive) {
             overflow.isSelected = hiddenActive
@@ -224,7 +223,7 @@ internal class ChannelPanel(
         }
         shortcuts.appear(shown.isNotEmpty())
         // Keep a weighted spacer even when the programme title doesn't fit.
-        next.visibility = if (header && room - shown.sumOf { widths.getValue(it) } >= host.dp(140))
+        next.visibility = if (header && room >= host.dp(140))
             VISIBLE else INVISIBLE
         super.onMeasure(widthMeasureSpec,heightMeasureSpec)
         if (moveFocus) post { if (isShown) overflow.requestFocus() }

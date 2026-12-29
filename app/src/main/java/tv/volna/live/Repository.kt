@@ -23,10 +23,20 @@ class Repository(private val context: Context) {
 
     private fun local(): List<Channel> {
         if (saved.isFile) {
-            try { return CatalogFile.read(saved.inputStream()) }
-            catch (_: Exception) { saved.delete() }
+            val rows = try { CatalogFile.read(saved.inputStream()) }
+            catch (_: Exception) { saved.delete(); null }
+            if (rows != null) return withBundledFeeds(rows)
         }
         return CatalogFile.read(context.assets.open("catalog.bin"))
+    }
+
+    // Older signed catalogues predate FAST. Keep the verified file byte-for-byte
+    // intact, and defer to the publisher once it carries its own FAST registry.
+    private fun withBundledFeeds(rows: List<Channel>): List<Channel> {
+        if (FastChannels.included(rows)) return rows
+        return context.assets.open("fast.tsv").bufferedReader().useLines {
+            Importer.order(FastChannels.merge(rows, it))
+        }
     }
 
     fun due(): Boolean {
@@ -60,7 +70,7 @@ class Repository(private val context: Context) {
             require(rows.size >= 2000 && rows.all { c -> c.sources.isNotEmpty() && c.sources.all { Importer.usable(it.url) } })
             check(part.renameTo(saved))
             prefs.edit().putLong("version",snapshot.version).putLong("checked",System.currentTimeMillis()).commit()
-            return rows + personal.channels()
+            return withBundledFeeds(rows) + personal.channels()
         } finally { part.delete(); index.delete() }
     }
 
@@ -124,8 +134,10 @@ class Repository(private val context: Context) {
                     map[code] = it.substringAfter('\t')
                 }
             }
-            var channels = Importer.compile(tmp, subdivisions, cities,
-                context.assets.open("editions.tsv").bufferedReader().use { it.readLines() })
+            val editions = context.assets.open("editions.tsv").bufferedReader().use { it.readLines() }
+            var channels = context.assets.open("fast.tsv").bufferedReader().useLines {
+                Importer.compile(tmp, subdivisions, cities, editions, it)
+            }
             if (!logos.isFile) {
                 val old = load().associate { it.id to it.logos }
                 channels = channels.map {

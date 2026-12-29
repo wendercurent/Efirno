@@ -288,7 +288,7 @@ internal class FiltersPanel(
             val matches = available.filter { it.bestHeight >= f.minHeight && (!f.onlineOnly || online(it)) }
             val counts = matches.asSequence().flatMap { it.genres.asSequence() }.groupingBy { it }.eachCount()
             val n = matches.count { c -> f.genres.isEmpty() || c.genres.any { it in f.genres } }
-            applyButton.text = if(f.onlineOnly) tr("Проверить", "Check") else tr("Показать · ", "Show · ") + n
+            applyButton.text = tr("Показать · ", "Show · ") + n
             chips.forEachIndexed { index, t ->
                 val selected = if(index==0) f.onlineOnly else f.minHeight != 0
                 t.setTextColor(if (selected) mint else muted)

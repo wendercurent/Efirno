@@ -41,11 +41,15 @@ internal object Updates {
         return Release(tag,"$HOME/releases/download/$tag/Efirno.apk",sha)
     }
 
+    // Test builds can inspect the published version but cannot install it as an update.
+    fun available(tag: String, sha: String, installed: String = BuildConfig.VERSION_NAME): Release? =
+        validatedRelease(tag,sha)?.takeIf { newer(tag,installed.removeSuffix("-test")) }
+
     // Only the label is cached. Downloading requires matching fresh, public release metadata.
     fun cached(prefs: SharedPreferences): Release? {
         val tag = prefs.getString("update.tag",null) ?: return null
         val sha = prefs.getString("update.sha",null) ?: return null
-        return validatedRelease(tag,sha)?.takeIf { newer(tag,BuildConfig.VERSION_NAME) }
+        return available(tag,sha)
     }
 
     fun latest(json: String): Release {

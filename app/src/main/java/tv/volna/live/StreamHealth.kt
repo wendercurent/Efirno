@@ -52,9 +52,30 @@ internal fun probeCandidates(ordered: List<Source>): List<Source> {
     return (hosts + unique).distinctBy { it.url }.take(3)
 }
 
-internal fun automaticChecks(channels: List<Channel>, enabled: Boolean, unmetered: Boolean): List<Channel> {
+internal fun autoCheckNotice() = tr(
+    "В безлимитной сети Эфирно проверяет видимые каналы по HTTPS, пока вы листаете каталог. Серверы получают короткие запросы и видят ваш IP. Личный плейлист исключён.",
+    "On unmetered networks, Efirno checks visible channels over HTTPS while you browse. Providers receive short requests and see your IP. Personal playlists are excluded.")
+
+internal fun visibleChannels(items: List<Channel>, first: Int, last: Int): List<Channel> {
+    if (first !in items.indices || last < first) return emptyList()
+    return items.subList(first, minOf(items.lastIndex,last) + 1)
+}
+
+internal fun manualCheckTargets(candidates: List<Channel>, visible: List<Channel>): List<Channel> {
+    // Start where the user is looking. Fill the remainder from different hosts.
+    val near = visible.mapTo(hashSetOf()) { it.id }
+    val (onScreen, other) = candidates.partition { it.id in near }
+    val seen = hashSetOf<String>()
+    val (distinct, rest) = other.partition { c ->
+        seen.add(c.sources.first().url.substringAfter("://").substringBefore('/'))
+    }
+    return (onScreen + distinct + rest).take(36)
+}
+
+internal fun automaticChecks(channels: List<Channel>, enabled: Boolean, unmetered: Boolean,
+                             limit: Int = 12, needsCheck: (Channel) -> Boolean = { true }): List<Channel> {
     if (!enabled || !unmetered) return emptyList()
-    return channels.mapNotNull { c ->
+    return channels.asSequence().mapNotNull { c ->
         if (c.restricted || c.id.startsWith(PERSONAL)) return@mapNotNull null
         val secure = c.sources.filter { it.url.startsWith("https://") }
         when (secure.size) {
@@ -62,7 +83,7 @@ internal fun automaticChecks(channels: List<Channel>, enabled: Boolean, unmetere
             c.sources.size -> c
             else -> c.copy(sources = secure)
         }
-    }
+    }.filter(needsCheck).take(limit).toList()
 }
 
 object ManifestProbe {

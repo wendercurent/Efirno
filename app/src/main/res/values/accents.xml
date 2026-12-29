@@ -1,0 +1,32 @@
+<resources>
+    <attr name="interfaceAccent" format="color"/>
+    <color name="accent_mint">#63E6C6</color>
+    <color name="accent_sky">#72C5FF</color>
+    <color name="accent_iris">#C0A2FF</color>
+    <color name="accent_rose">#FF97CA</color>
+    <color name="accent_coral">#FF9B80</color>
+    <color name="accent_amber">#FFD16B</color>
+    <color name="accent_lime">#BBE874</color>
+
+    <style name="AccentMint" parent="">
+        <item name="interfaceAccent">@color/accent_mint</item>
+    </style>
+    <style name="AccentSky" parent="">
+        <item name="interfaceAccent">@color/accent_sky</item>
+    </style>
+    <style name="AccentIris" parent="">
+        <item name="interfaceAccent">@color/accent_iris</item>
+    </style>
+    <style name="AccentRose" parent="">
+        <item name="interfaceAccent">@color/accent_rose</item>
+    </style>
+    <style name="AccentCoral" parent="">
+        <item name="interfaceAccent">@color/accent_coral</item>
+    </style>
+    <style name="AccentAmber" parent="">
+        <item name="interfaceAccent">@color/accent_amber</item>
+    </style>
+    <style name="AccentLime" parent="">
+        <item name="interfaceAccent">@color/accent_lime</item>
+    </style>
+</resources>

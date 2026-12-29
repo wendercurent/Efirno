@@ -124,8 +124,17 @@ internal class HomePage(
     private var slide=0
     var first: View?=null
     private var lastKey = ""
-    var featured = listOf<Channel>()
-        private set
+    private var featured = listOf<Channel>()
+    private val shelfCards = mutableListOf<Pair<View,Channel>>()
+
+    fun visibleChannels(): List<Channel> {
+        val bounds = Rect()
+        if (!scroll.isShown) return emptyList()
+        val visible = mutableListOf<Channel>()
+        if (first?.getGlobalVisibleRect(bounds) == true) featured.getOrNull(slide)?.let { visible.add(it) }
+        for ((tile,channel) in shelfCards) if (tile.getGlobalVisibleRect(bounds)) visible.add(channel)
+        return visible.distinctBy { it.id }
+    }
 
     private fun block(radius: Int, click: () -> Unit) = FrameLayout(a).apply {
         isFocusable=true
@@ -133,8 +142,8 @@ internal class HomePage(
         background = a.shape(panel,radius)
         clipToOutline=true
         foreground = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), a.shape(0x1257e5c4, radius, mint))
-            addState(intArrayOf(android.R.attr.state_pressed), a.shape(0x3057e5c4, radius, mint))
+            addState(intArrayOf(android.R.attr.state_focused), a.shape(Appearance.tint(0x12000000,100), radius, mint))
+            addState(intArrayOf(android.R.attr.state_pressed), a.shape(Appearance.tint(0x30000000,100), radius, mint))
             addState(intArrayOf(), a.shape(0, radius))
         }
         descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -146,7 +155,7 @@ internal class HomePage(
         val config = resources.configuration
         val shortTv = tv && !compact && config.screenHeightDp <= 620
         val largeType = config.fontScale > 1.12f
-        val shelfButton = if (shortTv) 34 else 44
+        val shelfButton = if (shortTv) tvActionHeight() else 44
         val gap = if (shortTv) 4 else 10
         val highlights = countries.highlights(current)
         val signature=items.entries.joinToString { (s,list) ->
@@ -161,6 +170,7 @@ internal class HomePage(
         val oldWidth = body.width
         lastKey=signature
         pendingRows.clear()
+        shelfCards.clear()
         body.removeAllViews()
         body.setPadding(0,0,0,dp(22))
         val selection = items[Shelf.POPULAR].orEmpty()
@@ -223,7 +233,7 @@ internal class HomePage(
                 val badge = if (show == null) label else tr("В ЭФИРЕ","LIVE") + "   ·   " +
                     ((show.end - now + 59999) / 60000) + tr(" МИН ДО КОНЦА"," MIN LEFT")
                 place(text("●   "+badge,if(compact || shortTv) 10 else 11,mint,true).apply {
-                    letterSpacing=0.075f; background=shape(0xdd0c3539.toInt(),9); padding(8,if(shortTv) 3 else 5)
+                    letterSpacing=0.075f; background=shape(Appearance.tint(0xdd04101e.toInt(),17),9); padding(8,if(shortTv) 3 else 5)
                 })
                 place(text(show?.let { it.translation.ifBlank { it.original } } ?: c.name,if(compact || shortTv) 21 else 27,bright,true).apply {
                     isSingleLine=false; maxLines=if (shortTv && (largeType || heroHeight<155)) 1 else 2
@@ -236,7 +246,7 @@ internal class HomePage(
                     if(compact) 12 else if(shortTv) 13 else 14,0xffd0dbe4.toInt(),true),MATCH,top=if(shortTv) 3 else 5)
                 place(text(tr("Смотреть", "Watch"),14,ink,true).apply {
                     background=shape(mint,24); padding(if(shortTv) 13 else 16,if(shortTv) 4 else 8);symbol(R.drawable.ic_play,ink,18)
-                },WRAP,dp(if(shortTv) 32 else 39),top=if(shortTv) 7 else 14)
+                },WRAP,dp(if(shortTv) tvActionHeight() else 39),top=if(shortTv) 5 else 14)
             }
             hero.addView(copy,FrameLayout.LayoutParams(minOf(dp(if(compact) 298 else if(shortTv) 388 else 428),
                 (resources.displayMetrics.widthPixels*.78f).toInt()),MATCH))
@@ -314,6 +324,7 @@ internal class HomePage(
                 for (c in values.take(9)) {
                     val show=guide.shelf(c,key,now)
                     val entry=block(16) { open(c,values,show) }
+                    shelfCards.add(entry to c)
                     entry.tag=key.name+c.id
                     entry.setOnLongClickListener {menu(c);true}
                     val contents=line(true).apply {

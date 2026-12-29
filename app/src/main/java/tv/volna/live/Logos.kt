@@ -24,6 +24,8 @@ class Logos(context: Context) {
     private val assets = app.assets.list("brands").orEmpty().toSet()
     private val directory = File(app.cacheDir, "logos").apply { mkdirs() }
     private val io = Executors.newFixedThreadPool(3)
+    // A slow poster or remote logo must not delay logos shipped inside the APK.
+    private val bundled = Executors.newSingleThreadExecutor()
     private val ui = Handler(Looper.getMainLooper())
     private val failed = mutableSetOf<String>()
     private val loading = mutableMapOf<String, MutableSet<ImageView>>()
@@ -64,7 +66,7 @@ class Logos(context: Context) {
         loading[key] = targets
         ui.postDelayed({
             if (targets.isEmpty() || io.isShutdown) loading.remove(key)
-            else io.execute {
+            else (if (file in assets) bundled else io).execute {
                 val local = if (file in assets)
                     runCatching { decode(app.assets.open("brands/" + file).use { it.readBytes() }) }.getOrNull()
                 else null
@@ -176,6 +178,7 @@ class Logos(context: Context) {
     }
 
     fun close() {
+        bundled.shutdownNow()
         io.shutdownNow()
         ui.removeCallbacksAndMessages(null)
         loading.clear()

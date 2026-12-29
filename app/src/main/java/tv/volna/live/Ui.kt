@@ -19,8 +19,8 @@ internal val ink get() = if (Performance.style=="oled") Color.BLACK else Color.r
 internal val panel get() = if (Performance.style=="oled") Color.rgb(11,14,18) else Color.rgb(20, 26, 36)
 internal val muted = Color.rgb(165, 181, 201)
 internal val bright = Color.rgb(242, 247, 253)
-internal val mint = Color.rgb(99, 230, 198)
-internal val deep = Color.rgb(18, 60, 59)
+internal val mint get() = Appearance.color
+internal val deep get() = Appearance.tint(0xff041220.toInt(),20)
 internal fun Context.dp(n: Int) = (resources.displayMetrics.density * n + 0.5f).toInt()
 internal fun Context.efirnoLogo() = ImageView(this).apply {
     contentDescription = tr("Эфирно", "Efirno")
@@ -34,7 +34,7 @@ internal fun Context.shape(bg: Int, radius: Int = 14, border: Int = 0) = Gradien
 }
 internal fun Context.states(bg: Int = panel, radius: Int = 14, grid: Boolean = false) =
     StateListDrawable().apply {
-        fun state(attr: Int) = addState(intArrayOf(attr), shape(Color.rgb(26, 64, 69), radius, mint))
+        fun state(attr: Int) = addState(intArrayOf(attr), shape(Appearance.tint(0xff0a1524.toInt(),22), radius, mint))
         state(android.R.attr.state_pressed)
         state(android.R.attr.state_focused)
         if (grid) state(android.R.attr.state_selected)
@@ -124,13 +124,13 @@ private fun initials(name: String): String {
     }.uppercase()
 }
 
-internal class ChannelBadge(context: Context, private val logos: Logos) : FrameLayout(context) {
+internal class ChannelBadge(context: Context, private val logos: Logos, small: Boolean = false) : FrameLayout(context) {
     private var boundChannel: Channel? = null
-    private val fallback = context.text("", 18, Color.WHITE, true).apply {
+    private val fallback = context.text("", if (small) 13 else 18, Color.WHITE, true).apply {
         gravity = Gravity.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
-    private val image = ImageView(context).apply { padding(5) }
+    private val image = ImageView(context).apply { padding(if (small) 3 else 5) }
     init {
         addView(fallback, MATCH, MATCH)
         addView(image, MATCH, MATCH)
@@ -184,27 +184,31 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
     internal var reception: Reception? = null
     var guideMode=false
     var cards = false
+    internal var cardStyle = CardSize.LARGE
     var shows = emptyMap<String, Show>()
     var favorites = emptySet<String>()
     override fun getCount() = channels.size
     override fun getItem(position: Int) = channels[position]
     override fun getItemId(position: Int) = position.toLong()
-    override fun getViewTypeCount() = 2
-    override fun getItemViewType(position: Int) = if (cards) 1 else 0
+    override fun getViewTypeCount() = CardSize.entries.size
+    override fun getItemViewType(position: Int) = if (cards) cardStyle.ordinal else 0
 
-    private inner class Tile(val card: Boolean) : LinearLayout(context) {
-        val badge = ChannelBadge(context, logos).apply {
+    private inner class Tile(val style: CardSize?) : LinearLayout(context) {
+        val card = style != null
+        val dense = style == CardSize.MEDIUM || style == CardSize.COMPACT
+        val compact = style == CardSize.COMPACT
+        val badge = ChannelBadge(context, logos, dense).apply {
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         }
-        val name = context.text("", if (card) 17 else 16, bright, true).apply {
-            if (card || resources.configuration.fontScale >= 1.15f) {
+        val name = context.text("", if (compact) 15 else if (card && !dense) 17 else 16, bright, true).apply {
+            if (!dense && (card || resources.configuration.fontScale >= 1.15f)) {
                 isSingleLine = false
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
             }
         }
-        val programme = context.text("", if (card) 15 else 14).apply {
-            isSingleLine=false;maxLines=2;ellipsize=TextUtils.TruncateAt.END
+        val programme = context.text("", if (card && !dense) 15 else 14).apply {
+            if (!dense) { isSingleLine=false;maxLines=2;ellipsize=TextUtils.TruncateAt.END }
         }
         val signal = context.text("", 12, mint, true).apply {
             visibility = GONE
@@ -216,8 +220,8 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xff3d5064.toInt())
         }
         val info = ChannelDetail(context)
-        val sources = if (card) ChannelDetail(context) else null
-        val remaining = if (card) context.text("", 12, muted) else null
+        val sources = if (card && !dense) ChannelDetail(context) else null
+        val remaining = if (card && !dense) context.text("", 12, muted) else null
         val quality = context.text("", 11, mint, true).apply {
             padding(6, if (card) 2 else 3)
             background = context.shape(if (card) 0x18ffffff else deep, 6)
@@ -235,7 +239,41 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             gravity = Gravity.CENTER_VERTICAL
             descendantFocusability = FOCUS_BLOCK_DESCENDANTS
             background = context.states(panel, 16, true)
-            if (card) buildCard() else buildListRow()
+            when {
+                dense -> buildDenseCard()
+                card -> buildCard()
+                else -> buildListRow()
+            }
+        }
+
+        private fun buildDenseCard() {
+            val inset = if (compact) 3 else 6
+            val target = context.dp(if (!tv) 44 else if (compact) 32 else 38)
+            val top = maxOf(target, name.lineHeight + context.dp(4))
+            val bottom = maxOf(target, programme.lineHeight + maxOf(info.lineHeight,signal.lineHeight) + context.dp(5))
+            val gap = if (compact) 2 else 5
+            orientation = VERTICAL
+            layoutParams = AbsListView.LayoutParams(MATCH, top + bottom + context.dp(2 * inset + gap + 3))
+            setPadding(context.dp(if (compact) 9 else 11),context.dp(inset),context.dp(3),context.dp(inset))
+            heart.padding(if (compact && tv) 8 else 10)
+            menu.padding(if (compact && tv) 8 else 10)
+            place(context.line().apply {
+                place(badge,context.dp(if (compact) 34 else 44),context.dp(if (compact) 26 else 32))
+                place(name,0,WRAP,1f,left=7)
+                place(heart,target,target)
+            },MATCH,top)
+            place(context.line().apply {
+                place(context.line(true).apply {
+                    place(programme,MATCH)
+                    place(context.line().apply {
+                        place(info,0,WRAP,1f)
+                        place(signal,left=3)
+                    },MATCH,top=2)
+                },0,WRAP,1f)
+                place(menu,target,target)
+            },MATCH,bottom,top=gap)
+            // A separate track cannot push the time or signal off the row.
+            place(progress,MATCH,context.dp(3),right=6)
         }
 
         private fun buildCard() {
@@ -307,7 +345,14 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
             val status = signalBadge(state,record,now,
                 state == Signal.UNKNOWN && r?.frame(c)?.confirmed(now) == true,
                 state == Signal.VIDEO && c.sources.any { (r?.priority(it) ?: 2) in 0..1 })
-            val text = if (r?.captions(c) == true) "CC  " + status.label else status.label
+            val label = if (!dense) status.label else when (status) {
+                SignalBadge.RESPONDS -> tr("Сигнал","Signal")
+                SignalBadge.VIDEO -> tr("Видео","Video")
+                SignalBadge.CHECKING -> tr("Проверка","Checking")
+                else -> status.label
+            }
+            val text = if (r?.captions(c) == true) "CC  $label" else label
+            signal.contentDescription = status.label
             if (signal.text == text) return
             signal.text = text
             signal.visibility = if (text.isEmpty()) GONE else VISIBLE
@@ -325,6 +370,7 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
                 SignalBadge.STABLE, SignalBadge.RELIABLE -> signal.symbol(R.drawable.ic_check,color,13)
                 else -> signal.setCompoundDrawables(null,null,null,null)
             }
+            if (compact) signal.setCompoundDrawables(null,null,null,null)
             signal.compoundDrawablePadding = context.dp(3)
         }
 
@@ -398,5 +444,5 @@ class ChannelGrid(private val context: Context, private val logos: Logos, privat
     }
 
     override fun getView(position: Int, convertView: View?, parent: ViewGroup): View =
-        ((convertView as? Tile)?.takeIf { it.card == cards } ?: Tile(cards)).apply { bind(getItem(position)) }
+        (convertView as? Tile ?: Tile(cardStyle.takeIf { cards })).apply { bind(getItem(position)) }
 }

@@ -7,6 +7,25 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UpgradeTest {
+    @Test fun downloadOfferNeedsANewerStableReleaseAndValidDigest() {
+        val digest = "f".repeat(64)
+        for (installed in listOf("2.7.0", "2.7.0-test")) {
+            assertNull(Updates.available("v2.6.0", digest, installed))
+            assertNull(Updates.available("v2.7.0", digest, installed))
+            assertNull(Updates.available("v2.8.0-rc.1", digest, installed))
+            assertNull(Updates.available("v2.7.1", "broken", installed))
+            assertEquals("v2.7.1", Updates.available("v2.7.1", digest, installed)?.tag)
+        }
+    }
+
+    @Test fun accentPreferenceIsIndependentOfTheBackgroundAndHasASafeDefault() {
+        assertEquals(Accent.MINT, Accent.saved(null))
+        assertEquals(Accent.MINT, Accent.saved("oled"))
+        for (choice in Accent.entries) assertEquals(choice, Accent.saved(choice.key))
+        assertEquals(0x1263e6c6, Appearance.tint(0x12000000,100))
+        assertEquals(0xff101020.toInt(), Appearance.tint(0xff101020.toInt(),0))
+    }
+
     private val sample = Channel("One.uk","One","","UK",emptyList(),emptyList(),emptyList(),false,
         listOf(Source("https://a.example/one.m3u8"),Source("https://a.example/two.m3u8"),
             Source("https://b.example/three.m3u8")))

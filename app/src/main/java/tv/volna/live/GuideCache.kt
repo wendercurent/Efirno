@@ -8,7 +8,7 @@ import java.util.zip.GZIPOutputStream
 
 /** A short-lived, disposable index of the parsed XMLTV file. Never cache machine translations here. */
 internal object GuideCache {
-    private const val VERSION = 2
+    private const val VERSION = 3
     fun sidecar(xml: File) = File(xml.parentFile,xml.name + ".idx")
 
     fun read(xml: File, local: List<Channel>, now: Long, preferred: String,
@@ -17,7 +17,9 @@ internal object GuideCache {
         val stamp = xml.lastModified()
         val length = xml.length()
         val fingerprint = local.fold(1L) { hash, c ->
-            (((hash * 31 + c.id.hashCode()) * 31 + c.name.hashCode()) * 31 + c.aliases.hashCode()) * 31 + c.restricted.hashCode()
+            val metadata = (((hash * 31 + c.id.hashCode()) * 31 + c.name.hashCode()) * 31 + c.aliases.hashCode()) * 31 + c.restricted.hashCode()
+            // A station can keep its catalogue ID during a switch to another platform feed.
+            c.sources.fold(metadata) { h, source -> h * 31 + source.url.hashCode() }
         }
         if (file.isFile) try {
             return DataInputStream(GZIPInputStream(file.inputStream(),32768).buffered(65536)).use { input ->

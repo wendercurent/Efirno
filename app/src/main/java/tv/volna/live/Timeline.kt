@@ -169,7 +169,7 @@ private class AirGrid(private val a:Activity,private val guide:Schedule, private
                 val selected=i==row && slot.show.onAir(cursor)
                 line.color=when {
                     selected -> mint
-                    slot.show.onAir(now) -> 0xff143c40.toInt()
+                    slot.show.onAir(now) -> deep
                     else -> 0xff1a2636.toInt()
                 }
                 canvas.drawRoundRect(l,top,r,bottom,rad,rad,line)

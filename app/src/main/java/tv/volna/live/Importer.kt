@@ -167,7 +167,7 @@ object Importer {
         "OkkoFutbol.ru" to " [xmltv=OkkoFootball.ru] [xmltv=okko-football]"
     )
     private val countryTag = Regex("tvg-country=\"([A-Za-z]{2})\"")
-    private val transient = Regex(
+    internal val transient = Regex(
         """(?i)eyJ[\w-]+\.|[?&/;](?:[\w.-]*token|[\w.-]*auth[\w.-]*|hdnt[ls]|(?:api[_-]?)?key|""" +
             """pass(?:word)?|secret|signature|sign|ticket|session(?:id)?|admin|account|user(?:name)?|""" +
             """[\w.-]*uuid|(?:ads\.)?device_?id|advertisingid|rdid)="""
@@ -370,7 +370,7 @@ object Importer {
     }
 
     fun compile(dir: File, subdivisions: Map<String, String>, cities: Map<String, String>,
-                editionLines: List<String> = emptyList()): List<Channel> {
+                editionLines: List<String> = emptyList(), fastLines: Sequence<String>? = null): List<Channel> {
         val blocked = hashSetOf<String>()
         File(dir, "blocklist.json").rows { blocked.add(it.str("channel")) }
         val sources = linkedMapOf<Key, MutableList<Source>>()
@@ -569,8 +569,11 @@ object Importer {
                 Labels.zones(meta.country, key.version, areas, feed?.zones.orEmpty()),
                 restricted, entries.distinctBy { it.url }.sortedWith(sorted).take(64), images)
         }
-        return result.sortedWith(compareBy<Channel> { it.country != "RU" }
+        val all = if (fastLines == null) result else FastChannels.merge(result, fastLines, blocked, assigned)
+        return order(all)
+    }
+
+    internal fun order(channels: List<Channel>) = channels.sortedWith(compareBy<Channel> { it.country != "RU" }
             .thenBy { priority.indexOf(it.id).takeIf { index -> index >= 0 } ?: 999 }
             .thenBy { "@local-" in it.id }.thenBy { it.name })
-    }
 }

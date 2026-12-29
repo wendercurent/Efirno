@@ -1,6 +1,5 @@
 package tv.volna.live
 
-import android.app.Activity
 import android.app.Dialog
 import android.graphics.*
 import android.content.res.ColorStateList
@@ -10,8 +9,32 @@ import android.widget.*
 import androidx.media3.common.util.UnstableApi
 
 internal enum class Option {
+    CARD_SIZE, PANEL, COUNTRY,
     QUALITY, CATALOG, SIGNAL, GUIDE, HELP, REMOTE, CAPTIONS, LANGUAGE, UPDATES, DOWNLOAD, RELEASES, GITHUB, VERSION,
     LOOK, GUIDE_FROM, GUIDE_TO, DIAGNOSE, HISTORY, CHECK, HEALTH, M3U, XML, REMOVE_FILES, DIRECT, RESET_STATS, NUMBERS, APPEARANCE
+}
+
+internal enum class SettingsPage(val parent: SettingsPage? = null) {
+    GENERAL, DISPLAY, APPEARANCE, CHANNELS, SUBTITLES, UPDATES, ADVANCED,
+    SIGNAL(CHANNELS), GUIDE(CHANNELS), TOUR(CHANNELS), PLAYLIST(CHANNELS),
+    SPEECH(SUBTITLES), NETWORK(ADVANCED);
+
+    val root get() = parent ?: this
+    val title get() = when (this) {
+        GENERAL -> tr("Основное","General")
+        DISPLAY -> tr("Экран и пульт","Display and remote")
+        APPEARANCE -> tr("Оформление","Appearance")
+        CHANNELS -> tr("Каналы и гид","Channels and guide")
+        SUBTITLES -> tr("Субтитры и речь","Captions and speech")
+        UPDATES -> tr("Обновления","Updates")
+        ADVANCED -> tr("Дополнительно","Advanced")
+        SIGNAL -> tr("Проверка сигнала","Signal checks")
+        GUIDE -> tr("Телепрограмма","TV guide")
+        TOUR -> tr("Вокруг света","World tour")
+        PLAYLIST -> tr("Личный плейлист","Personal playlist")
+        SPEECH -> tr("Распознавание речи","Speech recognition")
+        NETWORK -> tr("Сеть и загрузка видео","Network and buffering")
+    }
 }
 
 internal class SettingsActivityState {
@@ -19,12 +42,14 @@ internal class SettingsActivityState {
     var preparingApk = false
     var release: Release? = null
     var feedback = ""
+    var catalogueBusy = false
+    var catalogueFeedback = ""
     var guideTransfer: TransferStatus? = null
     var guideFeedback = ""
 }
 
 @UnstableApi
-internal class SettingsPanel(private val a: Activity, tv: Boolean, private val player: Playback,
+internal class SettingsPanel(private val a: MainActivity, tv: Boolean, private val player: Playback,
     private val guide: GuideTranslation, private val country: String, private val open: (Option) -> Unit,
     private val activityState: SettingsActivityState, private val pickZip: (SpeechModel) -> Unit,
     private val dismissed: () -> Unit,
@@ -36,36 +61,35 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
     private val languages = Languages.shared
     private val trip = player.journey
     val wide = tv || a.resources.configuration.screenWidthDp >= 670
-    private val compactTv = tv && a.resources.configuration.screenHeightDp <= 620
+    private val compactTv = tv && a.compactTvControls()
     private val nav = a.line(true)
     private val body = a.line(true)
     private val viewport = ScrollView(a).apply { addView(body); isFocusable = false }
     private val rail = ScrollView(a).apply { addView(nav); isFocusable = false }
     private val heading = a.text("",if (wide) 24 else 22,bright,true)
     private val back = a.icon(R.drawable.ic_back,tr("Назад","Back"),panel) { goBack() }
-    var section = if (wide) 0 else -1
+    var section: SettingsPage? = if (wide) SettingsPage.GENERAL else null
         private set
     private var taps = 0
-    private var networkExpanded = false
     private val tabs = listOf(
-        Triple(R.drawable.ic_play,tr("Эфир","Playback"),tr("Качество, запуск и проверка каналов","Quality, startup and channel checks")),
-        Triple(R.drawable.ic_cc,tr("Субтитры","Subtitles"),tr("Оформление и перевод","Appearance and translation")),
-        Triple(R.drawable.ic_mic,tr("Распознавание","Speech recognition"),tr("Субтитры из речи в эфире","Captions from speech")),
-        Triple(R.drawable.ic_guide,tr("Телепрограмма","TV guide"),tr("Расписание и перевод передач","Listings and translation")),
-        Triple(R.drawable.ic_shuffle,tr("Вокруг света","World tour"),tr("Карта и история","Map and history")),
-        Triple(R.drawable.ic_remote,tr("Приложение","App"),tr("Язык, пульт, оформление и каталог","Language, remote, theme and catalogue")),
-        Triple(R.drawable.ic_owl,tr("Об Эфирно","About Efirno"),tr("Версия и обновления","Version and updates"))
+        Triple(SettingsPage.GENERAL,R.drawable.ic_home,tr("Язык, запуск и качество видео","Language, startup and video quality")),
+        Triple(SettingsPage.DISPLAY,R.drawable.ic_remote,tr("Размер карточек, панель и кнопки","Card size, panel and controls")),
+        Triple(SettingsPage.APPEARANCE,R.drawable.ic_palette,tr("Цвет интерфейса и фон","Accent colour and background")),
+        Triple(SettingsPage.CHANNELS,R.drawable.ic_channels,tr("Страна, сигнал, программа и плейлисты","Country, signal, listings and playlists")),
+        Triple(SettingsPage.SUBTITLES,R.drawable.ic_cc,tr("Показ, перевод и распознавание речи","Display, translation and recognition")),
+        Triple(SettingsPage.UPDATES,R.drawable.ic_download,tr("Приложение, каналы и телегид","App, channels and TV guide")),
+        Triple(SettingsPage.ADVANCED,R.drawable.ic_settings,tr("Производительность, сеть и диагностика","Performance, network and diagnostics"))
     )
     private val off get() = tr("Выкл","Off")
     private val on get() = tr("Вкл","On")
     private val meters = mutableListOf<() -> Unit>()
     fun redrawProgress() { meters.forEach { it() } }
-    val showingUpdates get() = isShowing && section == 6
+    val showingUpdates get() = isShowing && section == SettingsPage.UPDATES
     fun refreshUpdates() { if (showingUpdates) populate() }
     private var lastIssue = ""
     private var allPacks = false
     fun refreshGuide(onlyIssue: Boolean = false) {
-        if (isShowing && section == 3 && (!onlyIssue || guide.issue != lastIssue)) populate()
+        if (isShowing && section == SettingsPage.GUIDE && (!onlyIssue || guide.issue != lastIssue)) populate()
     }
     private var focusTag: String? = null
 
@@ -85,6 +109,8 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         }
     }
 
+    private val frame = FrameLayout(a)
+
     init {
         drawBehindSystemBars()
         val layout = a.line(true).apply {
@@ -102,7 +128,7 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
                 place(viewport,0,MATCH,1f,if(wide) 22 else 0)
             },MATCH,0,1f)
         }
-        val frame = FrameLayout(a).apply {
+        frame.apply {
             background = SettingsGlow()
             @Suppress("DEPRECATION")
             setOnApplyWindowInsetsListener { _, insets ->
@@ -113,26 +139,18 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
             addView(layout,MATCH,MATCH)
         }
         setContentView(frame)
-        tabs.forEachIndexed { i,(icon,title,sub) ->
-            val tile = button(title,if (wide) "" else sub,icon) {
-                select(i)
-                focusBody()
-            }
-            tile.setOnFocusChangeListener { _,focused -> if (wide && focused && section != i) select(i) }
-            nav.place(tile,MATCH,top=4,bottom=3)
-        }
+        buildNavigation()
         select(section)
         setOnShowListener {
-            if (wide) nav.getChildAt(section).requestFocus()
-            else nav.getChildAt(0).requestFocus()
-            speech.changed = { if (section == 2) populate() }
+            if (section == null || section == SettingsPage.GENERAL) nav.getChildAt(0).requestFocus()
+            speech.changed = { if (section == SettingsPage.SPEECH) populate() }
             speech.progressChanged = ::redrawProgress
             languages.progressChanged = ::redrawProgress
             var previous = languages.installed
             languages.changed = {
                 if (previous != languages.installed) refreshTranslation()
                 previous = languages.installed
-                if (section == 3 || section == 1) populate()
+                if (section == SettingsPage.GUIDE || section == SettingsPage.SUBTITLES) populate()
             }
             languages.refresh()
         }
@@ -145,35 +163,66 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         }
     }
 
-    fun revealModel(id: String) {
-        if (section != 2) return
-        val tile = body.findViewWithTag<View>(id) ?: return
-        tile.requestFocus()
-        viewport.post { if (section == 2) viewport.scrollTo(0,tile.top) }
+    private fun buildNavigation() {
+        nav.removeAllViews()
+        tabs.forEach { (page,icon,sub) ->
+            val tile = button(page.title,if (wide) "" else sub,icon) {
+                select(page)
+                focusBody()
+            }
+            tile.setOnFocusChangeListener { _,focused -> if (wide && focused && section != page) select(page) }
+            nav.place(tile,MATCH,top=4,bottom=3)
+        }
     }
 
-    fun openPage(index: Int) { select(index); focusBody() }
-    private fun select(index: Int) {
-        section = index
-        focusTag = null
-        heading.text = if (wide || section < 0) tr("Настройки","Settings") else tabs[index].second
-        rail.visibility = if (wide || index < 0) View.VISIBLE else View.GONE
-        viewport.visibility = if (index >= 0) View.VISIBLE else View.GONE
-        if (wide) for (i in tabs.indices) nav.getChildAt(i).background = a.states(if (index==i) deep else 0,14)
+    fun revealModel(id: String) {
+        if (section != SettingsPage.SPEECH) return
+        val tile = body.findViewWithTag<View>(id) ?: return
+        tile.requestFocus()
+        viewport.post { if (section == SettingsPage.SPEECH) viewport.scrollTo(0,tile.top) }
+    }
+
+    fun openPage(page: SettingsPage) { select(page); focusBody() }
+    private fun select(page: SettingsPage?, restore: String? = null) {
+        section = page
+        focusTag = restore
+        heading.text = when {
+            page == null -> tr("Настройки","Settings")
+            !wide -> page.title
+            page.parent != null -> page.parent.title + "   ›   " + page.title
+            else -> tr("Настройки","Settings")
+        }
+        rail.visibility = if (wide || page == null) View.VISIBLE else View.GONE
+        viewport.visibility = if (page != null) View.VISIBLE else View.GONE
+        styleNavigation()
         viewport.scrollTo(0,0)
         populate()
     }
 
+    private fun styleNavigation() {
+        if (wide) for (i in tabs.indices) {
+            val current = section?.root == tabs[i].first
+            nav.getChildAt(i).apply {
+                isSelected = current
+                background = a.states(if (current) deep else 0,14)
+            }
+        }
+    }
+
     private fun focusBody() {
-        (body.findViewWithTag<View>(focusTag) ?: (0 until body.childCount).map { body.getChildAt(it) }
+        (focusTag?.let { body.findViewWithTag<View>(it) } ?: (0 until body.childCount).map { body.getChildAt(it) }
             .firstOrNull { it.isFocusable })?.requestFocus()
     }
 
     private fun goBack() {
-        val i = section
-        if (wide && viewport.hasFocus()) nav.getChildAt(i).requestFocus()
-        else if (!wide && i >= 0) { select(-1); nav.getChildAt(i).requestFocus() }
-        else dismiss()
+        val page = section ?: return dismiss()
+        if (page.parent != null) {
+            select(page.parent,page.name)
+            focusBody()
+        } else if (!wide || viewport.hasFocus()) {
+            if (!wide) select(null)
+            nav.getChildAt(tabs.indexOfFirst { it.first == page }).requestFocus()
+        } else dismiss()
     }
 
     @Deprecated("Legacy Android TV navigation")
@@ -182,7 +231,7 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         if (wide && event.action == KeyEvent.ACTION_DOWN) {
             if (rail.hasFocus() && event.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { focusBody(); return true }
             if (viewport.hasFocus() && event.keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
-                nav.getChildAt(section).requestFocus()
+                goBack()
                 return true
             }
         }
@@ -191,7 +240,7 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && isShowing && section >= 0) populate()
+        if (hasFocus && isShowing && section != null) populate()
     }
 
     private fun label(value: String, size: Int, color: Int, bold: Boolean = false) =
@@ -227,12 +276,16 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         padding(13,if(compactTv) 6 else 11)
         background = a.states(0xff182635.toInt(),14)
         if (icon != 0) place(ImageView(a).apply { setImageResource(icon); setColorFilter(mint) },a.dp(21),a.dp(21),right=12)
+        val inline = wide && sub.isNotBlank() && progress == null && warning.isEmpty() &&
+            sub.length <= 24 && title.length <= 32 && a.resources.configuration.screenWidthDp >= 850 &&
+            a.resources.configuration.fontScale <= 1.15f
         place(a.line(true).apply {
-            place(label(title,15,bright,true),MATCH)
-            if (sub.isNotBlank()) place(label(sub,13,muted),MATCH,top=if(compactTv) 2 else 4)
+            place(label(title,if (wide) 16 else 15,bright,true),MATCH)
+            if (sub.isNotBlank() && !inline) place(label(sub,if (wide) 14 else 13,muted),MATCH,top=if(compactTv) 2 else 4)
             if (progress != null) meter(progress)
             if (warning.isNotEmpty()) place(label(warning,13,0xffffbc83.toInt()),MATCH,top=6)
         },0,WRAP,1f)
+        if (inline) place(label(sub,15,muted),left=10)
         if (checked != null) {
             // One focus target for the whole row, including the visual indicator.
             contentDescription = title + " · " + if (checked) on else off
@@ -242,7 +295,7 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
                 isFocusable = false
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 thumbTintList = ColorStateList.valueOf(if(checked) mint else muted)
-                trackTintList = ColorStateList.valueOf(if(checked) 0xff297e72.toInt() else 0xff485666.toInt())
+                trackTintList = ColorStateList.valueOf(if(checked) Appearance.tint(ink,48) else 0xff485666.toInt())
             },left=10)
         } else if (!wide || icon == 0) place(a.text("›",22,mint),left=8)
         setOnClickListener { click() }
@@ -288,19 +341,25 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
             .setPositiveButton(ok) { _,_ -> action(); populate() }.show()
     }
 
+    private fun link(page: SettingsPage, summary: String = "") {
+        row(page.title,summary,page.name) { openPage(page) }
+    }
+
+    private fun group(title: String) {
+        body.place(label(title,17,mint,true),MATCH,left=4,top=if (body.childCount == 0) 5 else 13,bottom=6)
+    }
+
     private fun populate() {
-        if (section < 0) return
+        val page = section ?: return
         val focused = body.hasFocus()
         val selected = focusTag
         val before = viewport.scrollY
         body.removeAllViews()
         meters.clear()
-        val (_,title,sub) = tabs[section]
-        when (section) {
-            0 -> {
-                banner(tr("Просмотр каналов","Watching TV"),
-                    tr("Если видео часто останавливается, попробуйте качество 720p или 480p.",
-                        "If playback keeps pausing, try 720p or 480p."))
+        if (wide && page.parent == null) group(page.title)
+        when (page) {
+            SettingsPage.GENERAL -> {
+                row("Язык · Language",languageName(Lang.locale.language)) { open(Option.LANGUAGE) }
                 row(tr("Качество видео","Video quality"),if (player.limit == 0) tr("Авто","Auto") else "${player.limit}p") { open(Option.QUALITY) }
                 val startup=tr("При запуске","When the app opens")
                 val screens=listOf(tr("Главная","Home"),tr("Последний канал","Last channel"))
@@ -312,52 +371,54 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
                     cc.forChannel(player.channel); cc.refreshVoice()
                 }
                 toggle("assist",tr("Восстанавливать эфир после сбоев","Recover automatically after interruptions"),true)
-                row(tr("Номера каналов","Channel numbers"),tr("Назначение через меню канала","Assign via the channel menu")) { open(Option.NUMBERS) }
-                body.place(label(tr("Проверка каналов","Channel checks"),16,mint,true),MATCH,left=4,top=if(compactTv) 10 else 18,bottom=3)
+                row(tr("Как пользоваться Эфирно","Using Efirno"),tr("Управление и источники","Controls and sources")) { open(Option.HELP) }
+            }
+            SettingsPage.DISPLAY -> {
+                val size = CardSize.saved(prefs.getString(CardSize.KEY,null))
+                row(tr("Размер карточек","Card size"),cardSizeLabel(size,a.availableCardWidth(),a.resources.configuration.fontScale)) {
+                    open(Option.CARD_SIZE)
+                }
+                row(tr("Панель каналов","Channel panel"),tr("Кнопки и расположение","Buttons and position")) { open(Option.PANEL) }
+                row(tr("Пульт","Remote control"),tr("Стрелки в плеере","Playback arrow keys")) { open(Option.REMOTE) }
+                toggle("preview.auto",tr("Предпросмотр при выборе пультом","Preview on remote focus"),false)
+                note(tr("В режиме «Обзор» видео без звука появится через 1,5 с. Работает только в безлимитной сети.",
+                    "In Browse, muted previews start after 1.5 s on unmetered connections only."))
+            }
+            SettingsPage.APPEARANCE -> appearance()
+            SettingsPage.CHANNELS -> {
+                row(tr("Страна и регион","Country and region"),a.channelRegionLabel()) {
+                    dismiss()
+                    open(Option.COUNTRY)
+                }
+                val auto = if (prefs.getBoolean("probe.visible",false)) on else off
+                link(SettingsPage.SIGNAL,tr("Автопроверка · ","Auto-check · ") + auto)
+                link(SettingsPage.GUIDE,tr("Расписание и перевод","Listings and translation"))
+                row(tr("Номера каналов","Channel numbers"),tr("Через меню канала","From the channel menu")) { open(Option.NUMBERS) }
+                link(SettingsPage.PLAYLIST,tr("Свои каналы и телегид","Your channels and guide"))
+                link(SettingsPage.TOUR,tr("Карта и история","Map and history"))
+            }
+            SettingsPage.SIGNAL -> {
+                toggle("probe.visible",tr("Автопроверка видимых каналов","Check visible channels automatically"),false) {
+                    a.probePreferenceChanged()
+                }
+                note(autoCheckNotice())
                 row(tr("Проверить мои каналы","Check my channels"),
                     tr("Выберите каналы для проверки сигнала или видео","Choose channels to test for a signal or video")) { dismiss();open(Option.CHECK) }
                 row(tr("Что означают отметки сигнала?","What do signal labels mean?")) { dismiss(); open(Option.SIGNAL) }
                 row(tr("Статистика избранных каналов","Favourite channel statistics"),player.reception.networkLabel()) { open(Option.HEALTH) }
-                toggle("probe.visible",tr("Автопроверка видимых каналов","Check visible channels automatically"),false) {
-                    (a as? MainActivity)?.probePreferenceChanged()
-                }
-                note(tr("В безлимитной сети приложение запрашивает короткие фрагменты с HTTPS-серверов видимых каналов. Серверы видят ваш IP. Личный плейлист исключён.",
-                    "On unmetered networks, Efirno requests short samples from visible channels over HTTPS. Stream servers see your IP. Personal playlists are excluded."))
-                row(if (networkExpanded) tr("Скрыть дополнительные настройки","Hide advanced settings")
-                    else tr("Дополнительно","Advanced"),
-                    tr("Загрузка видео, подключение и диагностика","Video buffer, connection and diagnostics"),"advancedNetwork") {
-                    networkExpanded = !networkExpanded
-                    populate()
-                    if (networkExpanded) viewport.post {
-                        body.findViewWithTag<View>("advancedNetwork")?.let { viewport.smoothScrollTo(0,it.top) }
-                    }
-                }
-                if (networkExpanded) {
-                    val mode = tr("Запас видео при загрузке","Video buffer")
-                    val smart = tr("Авто · с учётом сбоев и сети","Auto · based on interruptions and network type")
-                    row(mode,if (player.smart) smart else player.bufferMode.label) {
-                        choose(mode,listOf(tr("Быстрый · меньше ожидания","Fast · shorter wait"),
-                            tr("Сбалансированный","Balanced"),tr("Стабильный · запас до 15 с от эфира","Stable · target 15 s behind live"),smart),
-                            if (player.smart) 3 else player.bufferMode.ordinal) {
-                            prefs.edit().putBoolean("buffer.smart",it==3).putInt("buffer",if (it==3) 1 else it).apply()
-                        }
-                    }
-                    if (player.smart) note(tr("Быстрый старт на проверенном источнике. После сбоев увеличиваем запас при подключении и дольше держим сниженное качество.",
-                        "Quick start for reliable sources. After stalls, allow more buffer on connection and keep a lower resolution for longer."))
-                    if (android.os.Build.VERSION.SDK_INT >= 34) toggle("http.modern",tr("HTTP/2 и HTTP/3 при поддержке","HTTP/2 and HTTP/3 when supported"),true)
-                    note(tr("Настройки сети действуют со следующего подключения. Запас зависит от вещателя.",
-                        "Network settings apply on the next connection. The buffer depends on the broadcaster."))
-                    row(tr("Диагностика эфира","Stream diagnostics")) { open(Option.DIAGNOSE) }
+            }
+            SettingsPage.PLAYLIST -> {
+                row(tr("Открыть свой плейлист M3U","Open local M3U playlist"),tr("Заменяет личный список и его телегид","Replaces the personal list and its guide")) { dismiss();open(Option.M3U) }
+                row(tr("Открыть свой телегид XMLTV","Open local XMLTV guide"),tr("XML или XML.GZ · для личного списка","XML or XML.GZ · personal list")) { dismiss();open(Option.XML) }
+                row(tr("Удалить личный список","Remove personal list")) {
+                    confirm(tr("Удалить плейлист?","Remove playlist?"),tr("Скопированные в приложение каналы и программа будут удалены.","This removes imported channels and listings."),tr("Удалить","Remove")) { dismiss(); open(Option.REMOVE_FILES) }
                 }
             }
-            1 -> subtitles()
-            2 -> recognition()
-            3 -> translation()
-            4 -> journey()
-            5 -> {
-                banner(title,sub)
-                row("Язык · Language",languageName(Lang.locale.language)) { open(Option.LANGUAGE) }
-                row(tr("Пульт","Remote control"),tr("Действия стрелок во время просмотра","Arrow keys during playback")) { open(Option.REMOTE) }
+            SettingsPage.SUBTITLES -> subtitles()
+            SettingsPage.SPEECH -> recognition()
+            SettingsPage.GUIDE -> translation()
+            SettingsPage.TOUR -> journey()
+            SettingsPage.ADVANCED -> {
                 val levels=listOf(tr("Автоматически","Automatic"),tr("Экономный","Light"),tr("Сбалансированный","Balanced"),tr("Максимальный","Full"))
                 val codes=listOf("auto","light","balanced","full")
                 val power=codes.indexOf(prefs.getString("power","auto")).coerceAtLeast(0)
@@ -372,36 +433,44 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
                 note(tr("Рекомендуем режим «","Recommended mode · ")+levels[Performance.recommendation().ordinal+1]+
                     tr("». Экономный режим сокращает фоновые проверки и отключает предпросмотр и постеры. Качество эфира сохраняется.",
                     ". Light reduces checks and disables preview and posters. Stream quality is unchanged."))
-                val styles=listOf(tr("Эфирно","Efirno"),tr("Кино · цвета обложки","Cinema · poster colours"),"OLED")
-                val keys=listOf("standard","cinema","oled")
-                val theme=keys.indexOf(Performance.style).coerceAtLeast(0)
-                val appearance=tr("Оформление","Appearance")
-                row(appearance,styles[theme]) {
-                    choose(appearance,styles,theme) {
-                        prefs.edit().putString("style",keys[it]).apply()
-                        Performance.configure(a)
-                        open(Option.APPEARANCE)
-                    }
-                }
-                toggle("preview.auto",tr("Предпросмотр при выборе пультом","Preview on remote focus"),false)
-                note(tr("В «Каналах» выберите «Обзор». Через 1,5 с появится тихое видео. Автозапуск доступен только в безлимитной сети.",
-                    "Select Browse in Channels. Muted video starts after 1.5 s on unmetered connections only."))
-                row(tr("Обновить каталог","Refresh catalogue"),tr("Подписанные обновления · каждые 6 часов","Signed updates · every 6 hours")) { open(Option.CATALOG) }
+                link(SettingsPage.NETWORK,tr("Буфер видео и диагностика","Buffer and diagnostics"))
+                group(tr("Восстановление","Recovery"))
                 row(tr("Собрать из исходных списков","Rebuild from source lists"),tr("Если GitHub недоступен · большой объём данных","Fallback · large download")) {
                     confirm(tr("Обновить напрямую?","Update directly?"),tr("Получить исходные списки от поставщиков без подписи Эфирно?","Download provider lists without the Efirno signature?"),tr("Обновить","Refresh")) { open(Option.DIRECT) }
-                }
-                row(tr("Открыть свой плейлист M3U","Open local M3U playlist"),tr("Заменяет личный список и его телегид","Replaces the personal list and its guide")) { dismiss();open(Option.M3U) }
-                row(tr("Открыть свой телегид XMLTV","Open local XMLTV guide"),tr("XML или XML.GZ · для личного списка","XML or XML.GZ · personal list")) { dismiss();open(Option.XML) }
-                row(tr("Удалить личный список","Remove personal list")) {
-                    confirm(tr("Удалить плейлист?","Remove playlist?"),tr("Скопированные в приложение каналы и программа будут удалены.","This removes imported channels and listings."),tr("Удалить","Remove")) { dismiss(); open(Option.REMOVE_FILES) }
                 }
                 row(tr("Сбросить статистику эфира","Clear reception history")) {
                     confirm(tr("Очистить историю качества?","Clear playback statistics?"),tr("Сбросит подборку «Работает у меня» и отметки CC.","Resets Works for me and CC observations."),tr("Очистить","Clear")) { open(Option.RESET_STATS) }
                 }
-                row(tr("Управление и источники","Controls and sources")) { open(Option.HELP) }
             }
-            6 -> {
+            SettingsPage.NETWORK -> {
+                val mode = tr("Запас видео при загрузке","Video buffer")
+                val smart = tr("Авто · с учётом сбоев и сети","Auto · based on interruptions and network type")
+                row(mode,if (player.smart) smart else player.bufferMode.label) {
+                    choose(mode,listOf(tr("Быстрый · меньше ожидания","Fast · shorter wait"),
+                        tr("Сбалансированный","Balanced"),tr("Стабильный · запас до 15 с от эфира","Stable · target 15 s behind live"),smart),
+                        if (player.smart) 3 else player.bufferMode.ordinal) {
+                        prefs.edit().putBoolean("buffer.smart",it==3).putInt("buffer",if (it==3) 1 else it).apply()
+                    }
+                }
+                if (player.smart) note(tr("Быстрый старт на проверенном источнике. После сбоев увеличиваем запас при подключении и дольше держим сниженное качество.",
+                    "Quick start for reliable sources. After stalls, allow more buffer on connection and keep a lower resolution for longer."))
+                if (android.os.Build.VERSION.SDK_INT >= 34) toggle("http.modern",tr("HTTP/2 и HTTP/3 при поддержке","HTTP/2 and HTTP/3 when supported"),true)
+                note(tr("Настройки сети действуют со следующего подключения. Запас зависит от вещателя.",
+                    "Network settings apply on the next connection. The buffer depends on the broadcaster."))
+                row(tr("Диагностика эфира","Stream diagnostics")) { open(Option.DIAGNOSE) }
+            }
+            SettingsPage.UPDATES -> {
                 updates()
+                group(tr("Эфир и телегид","Channels and TV guide"))
+                val info = if (activityState.catalogueBusy) tr("Обновляем каталог…","Refreshing catalogue…")
+                    else activityState.catalogueFeedback.ifEmpty { tr("Автоматически каждые 6 часов","Automatically every 6 hours") }
+                row(tr("Обновить каталог каналов","Refresh channel catalogue"),info,"catalogue") {
+                    if (!activityState.catalogueBusy) open(Option.CATALOG)
+                }
+                refreshGuideRow()
+                group(tr("Об Эфирно","About Efirno"))
+                row(tr("Все версии на GitHub","All releases on GitHub")) { open(Option.RELEASES) }
+                row("GitHub","wendercurent/Efirno") { open(Option.GITHUB) }
                 row(tr("Сборка ","Build ") + BuildConfig.VERSION_CODE,BuildConfig.VERSION_NAME) {
                     if (++taps == 5) { dismiss(); open(Option.VERSION) }
                 }
@@ -412,9 +481,13 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         // visible if the user was on it, without scrolling away from other rows.
         val current = section
         val expandedId = when (current) {
-            2 -> speech.busy?.id ?: speech.failed?.id
-            1,3 -> languages.busy.ifEmpty { languages.failedCode }.takeIf { it.isNotBlank() }
-            6 -> if (activityState.preparingApk) "install" else null
+            SettingsPage.SPEECH -> speech.busy?.id ?: speech.failed?.id
+            SettingsPage.SUBTITLES,SettingsPage.GUIDE -> languages.busy.ifEmpty { languages.failedCode }.takeIf { it.isNotBlank() }
+            SettingsPage.UPDATES -> when {
+                activityState.preparingApk -> "install"
+                activityState.guideTransfer != null && selected == "refresh-guide" -> "refresh-guide"
+                else -> null
+            }
             else -> null
         }
         viewport.post {
@@ -427,35 +500,92 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         }
     }
 
-    private fun updates() {
-        if (BuildConfig.APPLICATION_ID.endsWith(".debug")) {
-            banner(tr("Эфирно Тест","Efirno Test") + "  " + BuildConfig.VERSION_NAME,
-                tr("Для обновления установите новый тестовый APK. Каталог обновляется отдельно.",
-                    "Install a new test APK to update this build. The catalogue updates separately."))
-        } else releaseUpdates()
-        row(tr("Все версии на GitHub","All releases on GitHub")) { open(Option.RELEASES) }
-        row("GitHub","wendercurent/Efirno") { open(Option.GITHUB) }
+    private fun appearance() {
+        val styles = listOf(tr("Эфирно","Efirno"),tr("Кино · цвета обложки","Cinema · poster colours"),"OLED")
+        val keys = listOf("standard","cinema","oled")
+        val current = keys.indexOf(Performance.style).coerceAtLeast(0)
+        val backgroundTitle = tr("Фон приложения","App background")
+        row(backgroundTitle,styles[current]) {
+            choose(backgroundTitle,styles,current) {
+                prefs.edit().putString("style",keys[it]).apply()
+                Performance.configure(a)
+                open(Option.APPEARANCE)
+            }
+        }
+        group(tr("Цвет интерфейса","Accent colour"))
+        for (choice in Accent.entries) {
+            val chosen = choice == Appearance.selected
+            val id = "accent." + choice.key
+            val tile = a.line().apply {
+                tag = id
+                isFocusable = true
+                isSelected = chosen
+                minimumHeight = a.dp(if (compactTv) 42 else 48)
+                padding(14,7)
+                background = a.states(if (chosen) deep else 0xff182635.toInt(),14)
+                contentDescription = choice.title + if (chosen) tr(" · Выбрано"," · Selected") else ""
+                place(ImageView(a).apply {
+                    background = a.shape(a.getColor(choice.swatch),16)
+                    if (chosen) {
+                        setImageResource(R.drawable.ic_check)
+                        setColorFilter(ink)
+                        padding(4)
+                    }
+                },a.dp(26),a.dp(26),right=13)
+                place(label(choice.title,if (wide) 16 else 15,if (chosen) mint else bright,true),0,WRAP,1f)
+                if (chosen) place(label(tr("Выбрано","Selected"),13,mint),left=8)
+                setOnFocusChangeListener { _,focused -> if (focused) focusTag = id }
+                setOnClickListener {
+                    if (choice == Appearance.selected) return@setOnClickListener
+                    prefs.edit().putString(Accent.KEY,choice.key).apply()
+                    Appearance.applyTo(a)
+                    open(Option.APPEARANCE)
+                    frame.background = SettingsGlow()
+                    back.background = a.states(panel,24)
+                    buildNavigation()
+                    styleNavigation()
+                    focusTag = id
+                    populate()
+                }
+            }
+            body.place(tile,MATCH,top=if (compactTv) 3 else 5)
+        }
     }
 
-    private fun releaseUpdates() {
+    private fun updates() {
+        val test = BuildConfig.APPLICATION_ID.endsWith(".debug")
         val last = prefs.getLong("lastCheck",0L)
-        val checked = if (last == 0L) tr("Проверить на GitHub","Check GitHub") else
+        val checked = if (last == 0L) tr("Версия установлена на устройстве","Installed on this device") else
             tr("Последняя проверка · ","Last checked · ") +
                 java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT,Lang.locale)
                     .format(java.util.Date(last))
-        banner(tr("Эфирно","Efirno") + "  " + BuildConfig.VERSION_NAME,checked)
         val state = activityState
-        row(tr("Проверить обновления","Check for updates"),state.feedback,
+        val app = if (test) tr("Эфирно Тест","Efirno Test") else tr("Эфирно","Efirno")
+        banner(app + "  " + BuildConfig.VERSION_NAME,checked)
+        val status = state.feedback.ifEmpty {
+            if (state.update != null) "" else state.release?.let {
+                tr("Доступна версия ","Update available · ") + it.tag
+            }.orEmpty()
+        }
+        row(tr("Проверить обновления","Check for updates"),status,"check-version",
             progress=if (state.update == null || state.preparingApk) null else ({ state.update })) { open(Option.UPDATES) }
         state.release?.let { release ->
-            val action = tr("Скачать APK ","Download APK ")
+            val action = if (test) tr("Открыть выпуск ","View release ") else tr("Скачать APK ","Download APK ")
             val help = if (state.preparingApk) "" else tr("С GitHub после подтверждения. Установка вручную.",
                 "Download from GitHub after confirmation. Installation is manual.")
-            row(action + release.tag,help,"install",progress=if (state.preparingApk) ({ state.update }) else null) {
+            row(action + release.tag,if (test) tr("Основная версия устанавливается отдельно.","The main app installs separately.") else help,
+                "install",progress=if (state.preparingApk) ({ state.update }) else null) {
                 open(Option.DOWNLOAD)
             }
         }
-        toggle("checkUpdates",tr("Проверять раз в сутки","Check daily"),true)
+        if (!test) toggle("checkUpdates",tr("Проверять в фоне раз в сутки","Check daily in the background"),true)
+    }
+
+    private fun refreshGuideRow() {
+        row(tr("Обновить телепрограмму","Refresh TV guide"),activityState.guideFeedback.ifEmpty { Labels.country(country) },
+            "refresh-guide",progress=if (activityState.guideTransfer == null) null else ({ activityState.guideTransfer })) {
+            if (activityState.guideTransfer == null) open(Option.GUIDE)
+        }
     }
 
     private fun installDialog(m: SpeechModel) {
@@ -486,8 +616,8 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
                 "Speech recognition failed. Check the model or use a channel track.")
             cc.needsText && to.isNotBlank() -> tr("Канал передаёт картинки. Для перевода выберите распознавание речи.",
                 "Picture subtitles cannot be translated. Choose speech recognition.")
-            to.isBlank() -> tr("Выберите язык перевода. Если канал не передаёт текст, в разделе «Распознавание» скачайте и выберите модель языка речи.",
-                "Choose a translation language. If there is no text track, download and select a model for the spoken language under Speech recognition.")
+            to.isBlank() -> tr("Выберите язык перевода. Если канал не передаёт текст, в разделе «Источник и распознавание» скачайте и выберите модель языка речи.",
+                "Choose a translation language. If there is no text track, download and select a model for the spoken language under Source and speech recognition.")
             !voice && player.channel != null && !cc.hasSignal -> tr("Ждём текст канала. Если его нет, выберите распознавание речи и модель языка эфира.",
                 "Waiting for channel text. If none appears, select a speech model for the spoken language.")
             from.isEmpty() -> tr("Если канал не указал язык, задайте его в строке «Язык оригинала». Без текста понадобится распознавание речи.",
@@ -512,7 +642,8 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
             else -> tr("Только дорожка","Track only")
         }
         row(tr("Источник и распознавание","Source and speech recognition"),
-            if (voice) "$mode · Vosk · $source" else mode + tr(" · выбрать модель речи"," · choose a speech model")) { openPage(2) }
+            if (voice) "$mode · Vosk · $source" else mode + tr(" · выбрать модель речи"," · choose a speech model"),
+            id=SettingsPage.SPEECH.name) { openPage(SettingsPage.SPEECH) }
         if (!voice) {
             val label = tr("Язык оригинала","Original language")
             val auto = tr("По метке дорожки","Use track language")
@@ -563,7 +694,7 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         val labels = times.map { "$it " + tr("мс","ms") }
         val ix = times.indexOf(prefs.getInt("cc.delay",0)).coerceAtLeast(0)
         row(delay,labels[ix]) { choose(delay,labels,ix) { prefs.edit().putInt("cc.delay",times[it]).apply() } }
-        row(tr("Все пакеты перевода","All translation packs"),tr("Скачать или удалить","Download or delete")) { allPacks = true; openPage(3) }
+        row(tr("Все пакеты перевода","All translation packs"),tr("Скачать или удалить","Download or delete")) { allPacks = true; openPage(SettingsPage.GUIDE) }
     }
 
     private fun recognition() {
@@ -588,7 +719,7 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
                 "First check the audio tag. Without a tag, compare six seconds of sound using at least two installed light models. Keep the chosen model if unsure."))
             note(cc.detection)
         }
-        row(tr("Перейти к субтитрам","Go to subtitles"),tr("Язык перевода и показ двух строк","Translation language and bilingual display")) { openPage(1) }
+        row(tr("Перейти к субтитрам","Go to subtitles"),tr("Язык перевода и показ двух строк","Translation language and bilingual display")) { openPage(SettingsPage.SUBTITLES) }
         note(speech.ram.toString()+" MB RAM  ·  "+speech.cores+" CPU  ·  " +
             tr("свободно $available МБ ОЗУ и ","$available MB available RAM and ")+speech.free+tr(" МБ на диске"," MB free storage") +
             "\n" + tr("Оценка примерная. После 10 секунд звука появится замер скорости.",
@@ -651,10 +782,7 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         banner(name + tr("  ·  Телегид","  ·  TV guide"),area + "\n" + tr(
             "Расписание приходит из интернета. Читать его можно без пакетов. В разделе «Программа» выберите время и канал.",
             "Listings come from the internet. No packs needed to read them. In Guide, choose a time and channel."))
-        row(tr("Обновить программу","Refresh guide"),activityState.guideFeedback.ifEmpty { name },
-            progress=if (activityState.guideTransfer == null) null else ({ activityState.guideTransfer })) {
-            if (activityState.guideTransfer == null) open(Option.GUIDE)
-        }
+        refreshGuideRow()
         val auto = prefs.getString("guide.from.$country","").isNullOrEmpty()
         row(tr("Перевод названий и описаний","Translate titles and descriptions"),
             if (to.isBlank()) tr("Выключен · показываем оригинал","Off · showing originals")
@@ -681,8 +809,8 @@ internal class SettingsPanel(private val a: Activity, tv: Boolean, private val p
         translationTest(from,to)
         row(tr("Как работает перевод","How translation works"),tr("Для чего нужны пакеты и как перевести эфир","Language packs and live translation")) {
             android.app.AlertDialog.Builder(a).setTitle(tr("Что переводится","What gets translated")).setMessage(tr(
-                "Телегид показывает названия и описания, которые присылают источники. Если есть русский текст, используем его сразу. Перевод не добавит отсутствующее описание.\n\nПакет — это модель Google Translate для одного языка. Английский встроен. Для перевода с английского на русский нужен русский пакет, с корейского на русский — корейский и русский. Каждый занимает около 30 МБ. Пакеты можно удалить.\n\nЗвук остаётся исходным. Для перевода речи откройте «Субтитры». Когда канал не передаёт текст, в разделе «Распознавание» выберите модель языка речи.",
-                "Guide shows titles and descriptions from providers. Existing text in your chosen language is preferred. Translation cannot fill in missing descriptions.\n\nEach Google Translate pack covers one language. English is included. English to Russian needs Russian. Korean to Russian needs Korean and Russian. Each pack takes about 30 MB and can be removed.\n\nAudio stays unchanged. For live translation, open Subtitles. If a channel has no text track, select a spoken language model in Speech recognition."))
+                "Телегид показывает названия и описания, которые присылают источники. Если есть русский текст, используем его сразу. Перевод не добавит отсутствующее описание.\n\nПакет — это модель Google Translate для одного языка. Английский встроен. Для перевода с английского на русский нужен русский пакет, с корейского на русский — корейский и русский. Каждый занимает около 30 МБ. Пакеты можно удалить.\n\nЗвук остаётся исходным. Для перевода речи откройте «Субтитры и речь». Когда канал не передаёт текст, в разделе «Источник и распознавание» выберите модель языка речи.",
+                "Guide shows titles and descriptions from providers. Existing text in your chosen language is preferred. Translation cannot fill in missing descriptions.\n\nEach Google Translate pack covers one language. English is included. English to Russian needs Russian. Korean to Russian needs Korean and Russian. Each pack takes about 30 MB and can be removed.\n\nAudio stays unchanged. For live translation, open Captions and speech. If a channel has no text track, select a spoken language model under Source and speech recognition."))
                 .setPositiveButton("OK",null).show()
         }
         row(tr("Язык оригинала","Source language"),

@@ -29,6 +29,16 @@ internal object WorldGuide {
         "TR" to listOf("TR3"), "RO" to listOf("RO2"))
     // Keep local station numbers, language markers and city prefixes bound to their provider.
     private val regional = mapOf(
+        "GR1" to mapOf("Βεργίνα.TV.gr" to "VerginaTV.gr"),
+        "IL1" to mapOf("כאן.11.il" to "Kan11.il", "כאן.חינוכית.il" to "KanEducational.il",
+            "ערוץ.הריאליטי.il" to "RealityChannel.il"),
+        "JP2" to mapOf("テレ東.jp" to "TVTokyo.jp@JOTXDTV"),
+        "US2" to mapOf(
+            "News.12.Long.Island.us2" to "News12LongIsland.us",
+            "News.12.Hudson.Valley.us2" to "News12HudsonValley.us",
+            "News.12.Connecticut.us2" to "News12Conneticut.us",
+            "News.12.New.Jersey.us2" to "News12NewJersey.us"),
+        "VN1" to mapOf("HTV.Thể.thao.vn" to "HTVSports.vn", "ON.Vie.Giải.trí.vn" to "ONVieGiaiTri.vn"),
         "UA1" to mapOf(
             "#НАШЕ.music.HD.[UA-UA].ua" to "NASHEMusic.ua",
             "1+1.International.[UA-UA].ua" to "1Plus1International.ua",
@@ -164,8 +174,9 @@ internal object WorldGuide {
         if (country in doubo) add(DOUBO)
     }
 
-    fun shared(url: String) = url == ATLAS || url == DOUBO
-    fun strict(url: String) = shared(url) || url.startsWith(NEXUS) || url == KANYA || url == TELEONLINE
+    fun shared(url: String) = url == ATLAS || url == DOUBO || url == StationGuide.TV_EPG
+    fun strict(url: String) = shared(url) || url.startsWith(NEXUS) || url == KANYA || url == TELEONLINE ||
+        PlatformGuide.feed(url) != null || StationGuide.feed(url) != null
 
     // National feeds may differ in resolution. Time zones, languages and regions stay distinct.
     fun channelId(url: String, id: String): String? {

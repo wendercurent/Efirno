@@ -155,6 +155,11 @@ class WorldSourcesTest {
         val bundled = CatalogFile.read(File("src/main/assets/catalog.bin").inputStream())
         assertTrue(bundled.any { it.id in ids })
         assertTrue(bundled.any { it.id == "GBNTV.gd" && it.country == "GD" })
-        assertTrue(bundled.filter { Importer.isEdition(it.id) }.all { it.id in ids && it.sources.single().url in addresses })
+        val backups = File("src/main/assets/fast.tsv").readLines().filterNot { it.startsWith("#") }
+            .map { it.split('\t') }.map { it[0] to it[5] }.toSet()
+        assertTrue(bundled.filter { Importer.isEdition(it.id) }.all { channel ->
+            channel.id in ids && channel.sources.first().url in addresses &&
+                channel.sources.drop(1).all { (channel.id to it.url) in backups }
+        })
     }
 }

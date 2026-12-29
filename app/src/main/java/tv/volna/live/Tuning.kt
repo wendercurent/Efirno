@@ -21,7 +21,8 @@ internal fun liveMime(url: String): String? {
     val path = clean.substringBefore('?')
     val hints = clean.substringAfter('?', "").split('&')
     return when {
-        path.endsWith(".m3u8") || path.endsWith(".m3u") || ".m3u8/" in path ||
+        path.startsWith("https://jmp2.uk/stvp-") ||
+            path.endsWith(".m3u8") || path.endsWith(".m3u") || ".m3u8/" in path ||
             hints.any { it == "type=m3u8" || it == "format=m3u8" || it == "format=hls" || it == "type=hls" } ->
             "application/x-mpegURL"
         path.endsWith(".mpd") || ".mpd/" in path || "format=dash" in hints -> "application/dash+xml"

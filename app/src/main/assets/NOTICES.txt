@@ -8,6 +8,7 @@ https://github.com/wendercurent/Efirno
 MIT License
 
 Copyright (c) 2026 wendercurent
+Famelack Data — Copyright (c) 2026 Famelack LLC
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -48,6 +49,17 @@ https://github.com/LaQuay/TDTChannels
 https://www.tdtchannels.com/listas/
 M3U.CL · regional and university television in Chile
 https://m3u.cl/canales/
+Regional television in Russia
+https://github.com/Nexterr-origin/simpleTV-Playlists/blob/main/regions
+FAST channel listings and regional identifiers
+https://github.com/BuddyChewChew/app-m3u-generator
+https://github.com/iptvjs/m3u/blob/main/Plex-All.m3u
+https://github.com/matthuisman/i.mjh.nz
+APSATTV public playlists · personal use only, no paid services
+https://www.apsattv.com/streams.html
+Additional international and Spanish television listings
+https://github.com/famelack/famelack-data
+https://github.com/BelmY/lista-canales-FTA-m3u
 International playlists and editions
 IPTV Nexus — https://github.com/dearbulut/iptv
 Doubo — https://github.com/streamline-iptv/iptv-playlists
@@ -129,6 +141,12 @@ Teleonline — https://github.com/teleonline/epg
 ProgramTV — https://programtv.ru/
 EPG.today — https://epg.today/free?lang=ru
 EPGX — https://epgx.net/
+Samsung TV Plus, Plex, Pluto TV, Roku, PBS, Australia — https://github.com/matthuisman/i.mjh.nz
+FreeEPG — https://free-epg.de/docs/api
+Tubi — https://github.com/BuddyChewChew/app-m3u-generator
+Xumo — https://github.com/BuddyChewChew/xumo-playlist-generator
+Laobai EPG — https://github.com/zqs1qiwan/laobaiepg
+TV EPG — https://github.com/mosesmrima/tv-epg
 TDTChannels — https://github.com/LaQuay/TDTChannels
 IPTV Italia — https://github.com/Nanobuo/iptv-italia
 ngrch/iptv — https://github.com/ngrch/iptv

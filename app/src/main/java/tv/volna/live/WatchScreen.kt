@@ -1,8 +1,10 @@
 package tv.volna.live
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
@@ -66,11 +68,10 @@ internal class WatchScreen(
     private val name = a.text("", 19, bright, true)
     private val info = a.text("", 13, muted)
     private val upcoming = a.text("",13,muted).apply { visibility = View.GONE }
-    private val resolution = a.text("", 13, mint, true).apply { gravity = Gravity.CENTER }
+    private val resolution = a.text("", 13, bold = true).apply { gravity = Gravity.CENTER }
     private val timeline = ProgressBar(a, null, android.R.attr.progressBarStyleHorizontal).apply {
         max = 100
-        progressTintList = android.content.res.ColorStateList.valueOf(mint)
-        progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55ffffff)
+        progressBackgroundTintList = ColorStateList.valueOf(0x55ffffff)
     }
     private val notice = a.text("", 15, bright).apply {
         isSingleLine = false
@@ -78,7 +79,7 @@ internal class WatchScreen(
         padding(18, 12)
         background = a.shape(0xdd111926.toInt())
     }
-    private val cc = a.icon(R.drawable.ic_cc,tr("Субтитры","Subtitles"),0x990f1927.toInt(),bright,::toggleCaptions).apply {
+    private val cc = a.icon(R.drawable.ic_cc,tr("Субтитры","Subtitles"),click = ::toggleCaptions).apply {
         visibility = View.GONE
         setOnLongClickListener { captions(); true }
     }
@@ -88,18 +89,15 @@ internal class WatchScreen(
     private lateinit var topRow: LinearLayout
     var touring = false
     private val retry = a.action(tr("Повторить", "Retry")) { player.channel?.let { play(it, isLiked, player.manualIndex) } }
-    private val alternatives = a.action(tr("Похожие", "Similar"), similar).apply {
-        background = a.states(deep)
-        setTextColor(mint)
-    }
-    private val miniButton = a.icon(R.drawable.ic_mini, tr("Мини-плеер", "Mini player"), 0x990f1927.toInt(), bright, minimize)
-    private val programmes = a.icon(R.drawable.ic_guide, tr("Программа канала", "Channel guide"), 0x990f1927.toInt()) {
+    private val alternatives = a.action(tr("Похожие", "Similar"), similar)
+    private val miniButton = a.icon(R.drawable.ic_mini, tr("Мини-плеер", "Mini player"), click = minimize)
+    private val programmes = a.icon(R.drawable.ic_guide, tr("Программа канала", "Channel guide")) {
         player.channel?.let(guide)
     }
     var miniGuide: () -> Unit = {}
-    private val browseGuide = a.icon(R.drawable.ic_channels,tr("Программа всех каналов","All channel listings"),0x990f1927.toInt()) { miniGuide() }
+    private val browseGuide = a.icon(R.drawable.ic_channels,tr("Программа всех каналов","All channel listings")) { miniGuide() }
     private val miniControls = a.line()
-    private val miniPause = a.icon(R.drawable.ic_pause,tr("Пауза","Pause"),0xcc0f1822.toInt()) { pause() }
+    private val miniPause = a.icon(R.drawable.ic_pause,tr("Пауза","Pause")) { pause() }
     private val miniPaused = a.text(tr("Пауза","Paused"),13,bright,true).apply {
         padding(10,5)
         background=a.shape(0xe50f1822.toInt(),10)
@@ -118,14 +116,7 @@ internal class WatchScreen(
         private set
     val full get() = visible && !mini
     private val heart = a.icon(R.drawable.ic_heart, tr("Избранное", "Favourites")) { player.channel?.let(favorite) }
-    private val pause = a.icon(R.drawable.ic_pause, tr("Пауза", "Pause"), mint, ink) { pause() }.apply {
-        padding(14)
-        background = android.graphics.drawable.StateListDrawable().apply {
-            addState(intArrayOf(android.R.attr.state_focused), a.shape(Color.WHITE, 34, mint))
-            addState(intArrayOf(android.R.attr.state_pressed), a.shape(Color.WHITE, 34))
-            addState(intArrayOf(), a.shape(mint, 34))
-        }
-    }
+    private val pause = a.icon(R.drawable.ic_pause, tr("Пауза", "Pause")) { pause() }.apply { padding(14) }
     private val source = a.action(tr("Источник", "Source"), sources)
     private val qualityButton = a.action(tr("Авто", "Auto"), quality)
     private val transport = a.line()
@@ -162,14 +153,52 @@ internal class WatchScreen(
         }
     }
 
-    private fun remoteControls(row: LinearLayout, base: Int) {
+    // Keep playback, focus, pause state and the controls timeout intact when changing colours.
+    fun refreshAppearance() {
+        val accent = ColorStateList.valueOf(mint)
+        resolution.setTextColor(accent)
+        timeline.progressTintList = accent
+        if (paused) live.background = a.shape(panel, 7)
+        retry.background = a.states()
+        alternatives.background = a.states(deep)
+        alternatives.setTextColor(accent)
+        for (button in listOf(source, qualityButton)) {
+            button.background = if (tv) a.focusBackground(0xc41a2330.toInt(),22) else a.states(0x25ffffff,22)
+            if (tv) button.setTextColor(focusColors(bright))
+            button.compoundDrawableTintList = if (tv) focusColors(mint) else accent
+        }
+        styleControls(topRow, 0x990f1927.toInt(), 0xbb0f1927.toInt())
+        styleControls(transport, 0x33ffffff, 0xcc263345.toInt())
+        styleControls(miniControls, 0xbb0f1822.toInt(), 0xcc0f1822.toInt())
+    }
+
+    private fun styleControls(row: LinearLayout, touchBase: Int, tvBase: Int) {
         for (i in 0 until row.childCount) {
             val button = row.getChildAt(i) as? ImageView ?: continue
             if (!button.isFocusable) continue
-            button.background = a.focusBackground(base,32)
-            button.controlColor(bright)
+            button.background = when {
+                tv -> a.focusBackground(tvBase,32)
+                button == pause -> StateListDrawable().apply {
+                    addState(intArrayOf(android.R.attr.state_focused), a.shape(Color.WHITE,34,mint))
+                    addState(intArrayOf(android.R.attr.state_pressed), a.shape(Color.WHITE,34))
+                    addState(intArrayOf(), a.shape(mint,34))
+                }
+                else -> a.states(if (button == miniPause) tvBase else touchBase,24)
+            }
+            button.controlColor(when {
+                button == heart && isLiked -> mint
+                button == cc && player.captions.isEnabled -> mint
+                button == pause && !tv -> ink
+                else -> bright
+            })
+        }
+    }
+
+    private fun bindControlHints(row: LinearLayout) {
+        for (i in 0 until row.childCount) {
+            val button = row.getChildAt(i) as? ImageView ?: continue
+            if (!button.isFocusable) continue
             button.setOnFocusChangeListener { v, focused ->
-                if (row == miniControls) return@setOnFocusChangeListener
                 val hint = if (row == topRow) controlHint else transportHint
                 if (focused) {
                     hint.text = v.contentDescription
@@ -286,7 +315,7 @@ internal class WatchScreen(
                 setPadding(dp(18), dp(14), dp(18), dp(28))
                 background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(0xf209101b.toInt(), 0x8709101b.toInt(), 0))
-                place(icon(R.drawable.ic_back, tr("К каналам", "Back to channels"), 0x990f1927.toInt(), bright, back), dp(46), dp(46))
+                place(icon(R.drawable.ic_back, tr("К каналам", "Back to channels"), click = back), dp(46), dp(46))
                 place(efirnoLogo().apply { scaleType = ImageView.ScaleType.FIT_START },
                     0, dp(22), 1f, left = 14, right = 8)
                 place(clock.apply {
@@ -299,7 +328,6 @@ internal class WatchScreen(
                 place(browseGuide, dp(44), dp(44), right=4)
                 place(programmes, dp(46), dp(46), right = 6)
                 place(miniButton, dp(46), dp(46), right = 6)
-                heart.background = states(0x990f1927.toInt(), 24)
                 place(heart, dp(46), dp(46))
             }
             topRow = top
@@ -323,21 +351,15 @@ internal class WatchScreen(
                 }, MATCH)
                 place(timeline, MATCH, dp(4), top = 11, bottom = 10)
                 transport.apply {
-                    place(icon(R.drawable.ic_prev, tr("Предыдущий канал", "Previous channel"), 0x33ffffff) { zap(-1) }, dp(46), dp(46))
+                    place(icon(R.drawable.ic_prev, tr("Предыдущий канал", "Previous channel")) { zap(-1) }, dp(46), dp(46))
                     place(pause, dp(56), dp(56), left = 18, right = 18)
-                    place(icon(R.drawable.ic_next, tr("Следующий канал", "Next channel"), 0x33ffffff) { zap(1) }, dp(46), dp(46))
+                    place(icon(R.drawable.ic_next, tr("Следующий канал", "Next channel")) { zap(1) }, dp(46), dp(46))
                 }
                 listOf(source to R.drawable.ic_signal, qualityButton to R.drawable.ic_tune).forEach { (v, res) ->
                     val icon = getDrawable(res)!!.mutate()
-                    icon.setTint(mint)
                     icon.setBounds(0, 0, dp(20), dp(20))
                     v.setCompoundDrawables(icon, null, null, null)
                     v.compoundDrawablePadding = dp(8)
-                    if (tv) {
-                        v.background = focusBackground(0xc41a2330.toInt(),22)
-                        v.setTextColor(focusColors(bright))
-                        v.compoundDrawableTintList = focusColors(mint)
-                    } else v.background = states(0x25ffffff, 22)
                     v.padding(12, 9)
                     v.textSize = 14f
                 }
@@ -357,9 +379,9 @@ internal class WatchScreen(
             })
             miniControls.apply {
                 appear(false)
-                place(icon(R.drawable.ic_fullscreen, tr("На весь экран", "Full screen"), 0xbb0f1822.toInt(), bright, minimize), dp(44), dp(44))
+                place(icon(R.drawable.ic_fullscreen, tr("На весь экран", "Full screen"), click = minimize), dp(44), dp(44))
                 place(miniPause,dp(44),dp(44),left=5)
-                place(icon(R.drawable.ic_close, tr("Закрыть эфир", "Close stream"), 0xbb0f1822.toInt(), bright, back), dp(44), dp(44), left = 5)
+                place(icon(R.drawable.ic_close, tr("Закрыть эфир", "Close stream"), click = back), dp(44), dp(44), left = 5)
             }
             frame.addView(miniControls, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
             frame.addView(miniPaused,FrameLayout.LayoutParams(WRAP,WRAP,Gravity.BOTTOM or Gravity.START).apply {
@@ -373,10 +395,10 @@ internal class WatchScreen(
                 overlay.addView(transportHint,FrameLayout.LayoutParams(WRAP,WRAP,Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
                     bottomMargin=dp(4)
                 })
-                remoteControls(top,0xbb0f1927.toInt())
-                remoteControls(transport,0xcc263345.toInt())
-                remoteControls(miniControls,0xcc0f1822.toInt())
+                bindControlHints(top)
+                bindControlHints(transport)
             }
+            refreshAppearance()
             frame.isFocusable = true
             val toggle = View.OnClickListener {
                 if (mini) minimize()

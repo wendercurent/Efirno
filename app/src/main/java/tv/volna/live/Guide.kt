@@ -108,18 +108,18 @@ object Guide {
         UA1 UK1 US2 UY1 VN1 ZA1""".split(Regex("\\s+")).associateBy { it.take(2) }
 
     internal fun sources(country: String): List<String> {
-        if (country == "KR") return KoreanGuide.sources + WorldGuide.sources(country)
         val open = providers[country]?.let { "https://www.open-epg.com/files/$it.xml.gz" }
         val share = regional[country]?.let { "https://epgshare01.online/epgshare01/epg_ripper_$it.xml.gz" }
         return when (country) {
-            "RU" -> listOfNotNull(open,"https://epgx.net/epg.xml.gz","https://epg.today/free/rucis.xml.gz")
+            "KR" -> KoreanGuide.sources
+            "RU" -> listOfNotNull(open,RegionalGuide.EPGX,"https://epg.today/free/rucis.xml.gz")
             "US" -> listOfNotNull(share)
-            "BY","KG","AM","AZ","TJ","TM" -> listOf("https://epg.today/free/rucis.xml.gz","https://epgx.net/epg.xml.gz")
+            "BY","KG","AM","AZ","TJ","TM" -> listOf("https://epg.today/free/rucis.xml.gz",RegionalGuide.EPGX)
             "KZ","MD","UZ" -> listOfNotNull("https://epg.today/free/rucis.xml.gz",open,share)
             "NZ" -> listOfNotNull("https://i.mjh.nz/nz/epg.xml.gz",open,share)
             "ES" -> listOfNotNull(open,"https://www.tdtchannels.com/epg/TV.xml.gz",share)
             else -> listOfNotNull(open,share)
-        } + WorldGuide.sources(country)
+        } + WorldGuide.sources(country) + PlatformGuide.sources(country) + StationGuide.sources(country)
     }
 
     /** Keep the primary provider's times; only fill genuinely vacant slots. */
@@ -153,6 +153,32 @@ object Guide {
     private val plus = Regex("""\s*\(?\+(\d{1,2})\)?$""")
     private val hd = Regex("""(?i)[.\s]+(?:HD|SD|FHD)$""")
     private val minus = Regex("""\(-([0-9]+)\)$""")
+    private val placeholders = setOf(
+        "tba", "tbd", "unknown show", "to be announced", "movie to be announced",
+        "no programme information", "no program information", "tv guide is not available",
+        "the schedule is not available", "программа отсутствует", "нет данных о передаче"
+    )
+
+    // An aggregator may mix different stations under one XMLTV ID. Leave a gap that
+    // another provider can fill, without moving start times or inventing an end time.
+    private fun unambiguous(rows: List<Show>): List<Show> {
+        if (rows.indices.none { it > 0 && rows[it - 1].end > rows[it].start }) return rows
+        val unique = ArrayList<Show>(rows.size)
+        for (row in rows) {
+            val last = unique.lastOrNull()
+            if (last != null && row.start < last.end && row.start - last.start <= 60000L &&
+                kotlin.math.abs(last.end - row.end) <= 60000L && last.title == row.title &&
+                last.episode == row.episode) continue
+            unique.add(row)
+        }
+        var end = 0L
+        return unique.filterIndexed { i, row ->
+            val free = row.start >= end && (i == unique.lastIndex || row.end <= unique[i + 1].start)
+            end = maxOf(end, row.end)
+            free
+        }
+    }
+
     private fun key(value: String): String {
         val n = value.replace(suffix, "").trimEnd('.').replace(hd, "").replace(plus, " plus$1")
             .replace(minus," minus$1")
@@ -170,6 +196,8 @@ object Guide {
         }
         for (c in channels) {
             if (c.restricted || Importer.isEdition(c.id)) continue
+            // A FAST title can belong to a different stream in a national listings file.
+            if (PlatformGuide.hasPlatformId(c)) continue
             add(c.name, c.id)
             add(c.id, c.id)
             if (c.country == "KR") KoreanGuide.names[c.id]?.let { add(it,c.id) }
@@ -202,6 +230,13 @@ object Guide {
         val strict = WorldGuide.strict(sourceUrl)
         val keys = if (strict) emptyMap() else mappings(channels)
         val valid = channels.filter { !it.restricted }.associateBy { it.id }
+        val regional = RegionalGuide.stations(sourceUrl)
+        val stations = StationGuide.feed(sourceUrl)
+        val candidates = PlatformGuide.feed(sourceUrl)?.index(valid.values)
+            ?: stations?.takeIf { StationGuide.requiresTitle(sourceUrl) }?.let { feed ->
+                feed.ids.mapValues { valid[it.value]?.takeIf(feed::accepts) }
+            }
+        val assigned = hashSetOf<String>()
         val mapped = hashMapOf<String, String>()
         if (!strict) for (c in valid.values) {
             personalGuideId(c.id)?.let { mapped[it] = c.id }
@@ -231,7 +266,14 @@ object Guide {
                 when (name) {
                     "channel" -> {
                         id = attrs.getValue("id").orEmpty()
-                        if (id.isBlank() || id in mapped) return
+                        if (id.isBlank() || id in mapped || candidates != null) return
+                        val pinned = regional?.get(id) ?: stations?.ids?.get(id)
+                        if (pinned != null || stations != null) {
+                            val ch = valid[pinned]
+                            if (ch != null && (stations == null || stations.accepts(ch))) mapped[id] = ch.id
+                            id = "" // A missing local edition must not fall through to a national name.
+                            return
+                        }
                         val exact = WorldGuide.channelId(sourceUrl,id) ?: return
                         if (exact in valid) mapped[id] = exact
                         else if (!strict) keys[key(exact)]?.let { mapped[id] = it }
@@ -253,7 +295,8 @@ object Guide {
                     "icon" -> if (target != null && poster.isEmpty()) {
                         poster = attrs.getValue("src")?.takeIf { it.startsWith("https://") && it.length <= 2048 }.orEmpty()
                     }
-                    "title", "desc", "display-name", "sub-title", "category" -> if ((!strict && name == "display-name" && id.isNotBlank()) || target != null) {
+                    "title", "desc", "display-name", "sub-title", "category" -> if (target != null ||
+                        (name == "display-name" && id.isNotBlank() && (!strict || candidates?.containsKey(id) == true))) {
                         capture = name
                         lang = captionLanguage(attrs.getValue("lang"))
                         buf.setLength(0)
@@ -266,7 +309,12 @@ object Guide {
             override fun endElement(uri: String?, local: String?, name: String) {
                 if (name == capture) {
                     val value = buf.toString().trim()
-                    if (name == "display-name" && id !in mapped) keys[key(value)]?.let { mapped[id] = it }
+                    if (name == "display-name" && id !in mapped) {
+                        if (candidates == null) keys[key(value)]?.let { mapped[id] = it }
+                        else candidates[id]?.let { ch ->
+                            if (PlatformGuide.matches(ch, value) && assigned.add(ch.id)) mapped[id] = ch.id
+                        }
+                    }
                     if (value.isNotEmpty() && (valid[target]?.country != "KR" || KoreanGuide.readable(value))) {
                         when (name) {
                             "title" -> if (title.isEmpty() || lang == preferred && titleLang != preferred) {
@@ -285,7 +333,7 @@ object Guide {
                 }
                 if (name == "channel") id = ""
                 if (name == "programme") {
-                    if (title.isNotBlank()) target?.let {
+                    if (title.isNotBlank() && (sourceUrl.isEmpty() || title.trimEnd('.').lowercase() !in placeholders)) target?.let {
                         val list = found.getOrPut(it) { mutableListOf() }
                         if (list.size < 1440 * days) list.add(Show(start,stop,title,poster,description,titleLang,descLang,episode,category))
                     }
@@ -310,7 +358,10 @@ object Guide {
             if (!strict && channels.isNotEmpty() && channels.all { it.country == "KR" })
                 InputSource(KoreanGuide.XmlReader(limited.reader(Charsets.UTF_8)))
             else InputSource(limited), handler)
-        return Schedule(found.mapValues { (_, rows) -> rows.sortedBy { it.start }.distinctBy { it.start } })
+        return Schedule(found.mapValues { (_, rows) ->
+            val sorted = rows.sortedBy { it.start }
+            if (sourceUrl.isEmpty()) sorted.distinctBy { it.start } else unambiguous(sorted)
+        }.filterValues { it.isNotEmpty() })
     }
 
     // Optional short-lived local cache for a side-loaded APK. Never extend the provider's timestamps.
@@ -337,19 +388,28 @@ object Guide {
              country: String = "RU", report: ((TransferStatus) -> Unit)? = null,
              preferred: String = Lang.locale.language, partial: ((Schedule) -> Unit)? = null,
              indexWriter: java.util.concurrent.Executor? = null, seed: () -> InputStream): Schedule {
-        val urls = sources(country)
-        if (urls.isEmpty()) return Schedule()
         val local = channels.filter { it.country == country && !it.restricted }
         if (local.isEmpty()) return Schedule()
+        val urls = sources(country).filter { url ->
+            PlatformGuide.feed(url)?.let { feed -> local.any(feed::appliesTo) }
+                ?: StationGuide.feed(url)?.let { feed -> local.any { it.id in feed.ids.values } }
+                ?: true
+        }
+        if (urls.isEmpty()) return Schedule()
         val now = System.currentTimeMillis()
         // A provider can move in the list between releases. Never treat another
         // provider's valid cache as proof this feed has been downloaded.
         fun cache(i: Int): File {
-            val area = if (WorldGuide.shared(urls[i])) "world" else country
+            val area = if (WorldGuide.shared(urls[i]) || PlatformGuide.feed(urls[i]) != null) "world" else country
             return File(directory,"guide-$area-" + urls[i].hashCode() + ".xml.gz")
         }
-        fun read(file: File, i: Int) = GZIPInputStream(file.inputStream().buffered()).use {
-            parse(it,local,now,preferred=preferred,sourceUrl=urls[i])
+        val selected = urls.indices.mapTo(hashSetOf()) { cache(it) }
+        fun read(file: File, i: Int) = file.inputStream().buffered().use { input ->
+            input.mark(2)
+            val compressed = input.read() == 0x1f && input.read() == 0x8b
+            input.reset()
+            val xml = if (compressed) GZIPInputStream(input) else input
+            xml.use { parse(it,local,now,preferred=preferred,sourceUrl=urls[i]) }
         }
         var old = Schedule()
         val bySource = sortedMapOf<Int,Schedule>()
@@ -395,7 +455,7 @@ object Guide {
                     conn.connectTimeout = 8000
                     conn.readTimeout = 20000
                     conn.setRequestProperty("User-Agent", APP_USER_AGENT)
-                    conn.setRequestProperty("Accept-Encoding", "identity")
+                    conn.setRequestProperty("Accept-Encoding", StationGuide.encoding(url))
                     if (conn.responseCode != 200 || conn.url.protocol != "https") continue
                     if (conn.contentLength > 32 * 1024 * 1024) continue
                     conn.inputStream.buffered().use { input ->
@@ -426,9 +486,10 @@ object Guide {
                             shown = true
                             partial?.invoke(bySource.values.fold(Schedule(),::supplement))
                         }
-                        // Bound disk use when browsing multiple countries.
-                        directory.listFiles()?.filter { it.name.startsWith("guide-") && it.name.endsWith(".xml.gz") }
-                            ?.sortedByDescending { it.lastModified() }?.drop(8)?.forEach { if (it.delete()) GuideCache.sidecar(it).delete() }
+                        // Keep this country's files together, including still-fresh shared feeds.
+                        directory.listFiles()?.filter { it !in selected && it.name.startsWith("guide-") && it.name.endsWith(".xml.gz") }
+                            ?.sortedByDescending { it.lastModified() }?.drop(maxOf(0, 8 - selected.size))
+                            ?.forEach { if (it.delete()) GuideCache.sidecar(it).delete() }
                     }
                 } catch (error: Exception) {
                     android.util.Log.w("Efirno", "Guide unavailable via " + conn.url.host + " (" + error.javaClass.simpleName + ")")
